@@ -68,3 +68,7 @@ alias can go. Devkit depends on a TypeScript 7.1 dev build until 7.1 is stable;
 upgrading it is a deliberate, tested pin bump. Generated route types reordered
 once. Consumers upgrade `package.json` by hand (the update command never touches
 it); the scaffold changelog lists the steps.
+
+## Update — December 2026
+
+The project typecheck (`npm run typecheck`) now runs `bun check` with Bun 1.4.5, because it uses far less CPU. TypeScript 7 still emits the package declarations in `scripts/buildPackages.mjs`.

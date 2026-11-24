@@ -7,6 +7,7 @@
 LuckyStack is a socket-first fullstack framework. Framework packages must remain reusable without assuming an application's database, routes or deployment.
 
 <!-- framework-only -->
+Use Bun 1.4.5 for framework typechecks. Run `bun run typecheck` from the repo root to check the client and server projects.
 This repository also contains a reference app used to exercise the framework; it is not a consumer product.
 <!-- /framework-only -->
 
