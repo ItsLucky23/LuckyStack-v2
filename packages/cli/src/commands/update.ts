@@ -1,9 +1,10 @@
 //? `luckystack update` — refresh the FRAMEWORK-OWNED files a scaffold copied
-//? into this project (docs/luckystack, AGENTS.md, skills, .claude/commands,
+//? into this project (docs/luckystack, skills, .claude/commands,
 //? generator scripts, shared eslint configs, route templates) from the current
 //? framework version. Implements phase 1a of the scaffold-update decision
 //? (ADR 0021); the scaffold-manifest (`.luckystack/scaffold.json`, written by
 //? create-luckystack-app since 0.4.1) is the baseline it diffs against.
+//? Root AGENTS.md and CLAUDE.md belong to the app in both scopes.
 //?
 //? Semantics (the whole point — NEVER destroy user edits):
 //?   - file missing locally            -> ADD (new framework file)
@@ -102,10 +103,6 @@ const SAFE_PREFIXES = [
   'scripts/',
 ] as const;
 const SAFE_FILES = new Set([
-  'AGENTS.md',
-  //? Legacy consumers may still have a manifest-tracked CLAUDE.md. Never delete
-  //? it or silently rewrite it; report retirement and request manual review.
-  'CLAUDE.md',
   'branch-logs/README.md',
   'eslint.luckystack.config.js',
   'eslint.official.config.js',
@@ -129,7 +126,12 @@ export const isSafeSurfacePath = (relativePath: string): boolean =>
 //? dependency manifest, and the scaffold manifest itself.
 export type UpdateScope = 'framework' | 'app';
 
+const ROOT_INSTRUCTIONS = ['AGENTS.md', 'CLAUDE.md'] as const;
+const INSTRUCTION_MIGRATION_NOTE =
+  'The framework contract now lives in docs/luckystack/AGENTS.md. Root AGENTS.md and CLAUDE.md are app-owned and luckystack update never touches them. Consider replacing any framework sections in your root AGENTS.md with a pointer to docs/luckystack/AGENTS.md.';
+
 const NEVER_UPDATED_EXACT = new Set<string>([
+  ...ROOT_INSTRUCTIONS,
   'package.json',
   'package-lock.json',
   '.env',
@@ -459,7 +461,7 @@ export const applyUpdate = (
   freshManifest: ScaffoldManifest,
   scope: UpdateScope = 'framework',
   base: BaseRender = null,
-): { reportPath: string; counts: Record<UpdateOutcome, number> } => {
+): { reportPath: string; counts: Record<UpdateOutcome, number>; instructionsMigrated: boolean } => {
   const counts: Record<UpdateOutcome, number> = {
     add: 0, overwrite: 0, merged: 0, conflict: 0, sidecar: 0, kept: 0, unchanged: 0, ignored: 0, needsPackage: 0,
   };
@@ -549,10 +551,14 @@ export const applyUpdate = (
   //? Refresh the manifest baseline for what we wrote or proved pristine; never
   //? fabricate a manifest for a stamp-less project (we cannot attest files we
   //? didn't write).
+  let instructionsMigrated = false;
   if (consumerManifest) {
     const byPath = new Map(consumerManifest.files.map((entry) => [entry.path, entry]));
     for (const entry of rebaselined) {
       byPath.set(entry.path, { path: entry.path, sha256: entry.freshSha256 });
+    }
+    for (const file of ROOT_INSTRUCTIONS) {
+      if (byPath.delete(file)) instructionsMigrated = true;
     }
     const nextManifest: ScaffoldManifest = {
       ...consumerManifest,
@@ -654,8 +660,8 @@ export const applyUpdate = (
       '',
     );
   }
-  if (noLongerShipped.includes('CLAUDE.md')) {
-    lines.push('Legacy CLAUDE.md was not deleted or overwritten. Compare its project-specific rules with AGENTS.md before recommending manual retirement; never discard customizations automatically.', '');
+  if (instructionsMigrated) {
+    lines.push(INSTRUCTION_MIGRATION_NOTE, '');
   }
   if (noLongerShipped.length > 0) {
     lines.push(
@@ -726,7 +732,7 @@ export const applyUpdate = (
   }
   lines.push('Review everything with `git diff` (or your editor) before committing.');
   const reportPath = writeDumpLog(project.root, 'UPDATE', `${lines.join('\n')}\n`);
-  return { reportPath, counts };
+  return { reportPath, counts, instructionsMigrated };
 };
 
 //? Resolve a command to an absolute path via PATH only (never the CWD) —
@@ -802,7 +808,7 @@ export const normalizeScaffoldProjectName = (raw: string): string =>
 
 export interface UpdateOptions {
   cliVersion: string;
-  /** `'framework'` (default) = docs/scripts/AGENTS.md only; `'app'` (--app) also
+  /** `'framework'` (default) = framework docs/scripts and related files; `'app'` (--app) also
    *  refreshes framework-authored src/ UI + routes + config (ADR 0025). */
   scope?: UpdateScope;
   /** Injectable for tests/e2e: produce a fresh render dir for the given choices. */
@@ -968,7 +974,7 @@ export const runUpdate = (project: ConsumerProject, options: UpdateOptions): Res
     undefined,
     baseRender?.manifest ?? null,
   );
-  const { reportPath, counts } = applyUpdate(
+  const { reportPath, counts, instructionsMigrated } = applyUpdate(
     project,
     plan,
     consumerManifest,
@@ -999,8 +1005,8 @@ export const runUpdate = (project: ConsumerProject, options: UpdateOptions): Res
         `Run \`${installHintFor(entry.requiredPackage)}\` to add both.`,
     );
   }
-  if (fs.existsSync(path.join(project.root, 'CLAUDE.md'))) {
-    console.log('Legacy CLAUDE.md remains untouched. Review its custom rules against AGENTS.md before deciding whether to retire it; update never deletes it.');
+  if (instructionsMigrated) {
+    console.log(INSTRUCTION_MIGRATION_NOTE);
   }
   if (scope === 'framework' && counts.add + counts.overwrite + counts.merged + counts.conflict + counts.sidecar === 0) {
     console.log('Tip: framework-owned docs/scripts are current. Run `npx luckystack update --app` to also refresh the scaffolded src/ UI + routes (e.g. after a feature release).');

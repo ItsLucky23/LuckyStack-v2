@@ -1,4 +1,4 @@
-//? Guards the AGENTS.md path rewrite that `copyAiDocs` applies on scaffold.
+//? Guards project-root-relative paths in the installed framework contract.
 //?
 //? The framework's AGENTS.md is written against the framework repo layout
 //? (`docs/<X>.md`), but a scaffolded project receives those same docs under
@@ -16,6 +16,7 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 //? A representative slice of the real framework docs/ tree: framework-authored
 //? docs plus the consumer-owned entries that must stay at `docs/`.
 const ENTRIES = [
+  'AGENTS.md',
   'ARCHITECTURE_API.md',
   'BRANCH_LOG_PROTOCOL.md',
   'PACKAGE_OVERVIEW.md',
@@ -60,6 +61,7 @@ describe('rewriteFrameworkDocPaths', () => {
     expect(after.join('\n')).toContain('`docs/luckystack/PACKAGE_OVERVIEW.md`');
     expect(after.join('\n')).toContain('`docs/PRODUCT.md`');
     expect(after.join('\n')).toContain('Follow `docs/luckystack/UPGRADING.md`.');
+    expect(after.join('\n')).toContain('at `docs/luckystack/AGENTS.md`');
     for (let i = 0; i < before.length; i++) {
       if (before[i] === after[i]) continue;
       expect(after[i]?.replaceAll('docs/luckystack/', 'docs/')).toBe(before[i]);

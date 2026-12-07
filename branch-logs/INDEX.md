@@ -4,6 +4,7 @@
 
 | Branch | Ticket(s) | Last updated | Status | Entries |
 |---|---|---|---|---|
+| fix/app-owned-agents-md | (none) | 2026-12-07 | active — app bezit instructies in de hoofdmap, frameworkcontract onder docs/luckystack/ (ADR 0092), v0.19.0 voorbereid | 1 |
 | fix/csrf-bearer-in-cookie-mode | (none) | 2026-11-25 12:20 | merged 2026-11-25 — PR #16, release v0.18.1. Server: with `acceptBearerInCookieMode` and `@luckystack/login`, a bearer-only request (no session cookie) skips CSRF, like token mode; cookie requests keep CSRF; ADR 0091, council 2 rounds 9/9/9 | 1 |
 | fix/cli-update-unchanged-template | (none) | 2026-11-23 14:30 | merged 2026-11-23 — PR #15, release v0.18.0. Cli: `luckystack update` merges only the framework's change between two versions into edited files (clean merge written, conflict → patch in `dump/`, `.new` only as fallback); Flexbuddy 100 `.new` → 0; ADR 0090, release v0.18.0 | 1 |
 | perf/devkit-checker-memo | (none) | 2026-11-23 11:40 | merged 2026-11-23 — PR #14, release v0.17.1. Devkit: server checker memoizes `typeToString` / `getPropertyOfType` / `getTypeOfSymbol` per Program, scope query skipped without candidate names; type-map generation ~2× faster here, output identical; release v0.17.1 | 1 |

@@ -296,7 +296,7 @@ interface ScaffoldChoices {
   /** Install @luckystack/cron (leader-elected recurring jobs). Dependency-only, self-wires at boot; register jobs in `luckystack/cron/*.ts`. Opt-in; off by default. */
   cron: boolean;
   /**
-   * Copy LuckyStack's AI dev-context into the project (root `AGENTS.md`, the
+   * Scaffold the app's `AGENTS.md` and copy LuckyStack's AI dev-context (the
    * `docs/luckystack/` deep-dives, `skills/`, `.claude/commands/`, the
    * `branch-logs/` protocol) AND install a pre-commit git hook that CHECKS the
    * record layers (it writes nothing — the generated artifacts are gitignored
@@ -1083,7 +1083,7 @@ const runPrompts = async (presets: Record<string, string | string[]> = {}): Prom
       key: 'aiInstructions', type: 'select', label: 'Include LuckyStack AI dev instructions?',
       description: 'AGENTS.md + docs + git hook + the @luckystack/mcp graph server for AI agents.',
       details: [
-        'Copies LuckyStack\'s AI dev-context into the project: the root AGENTS.md,',
+        'Creates the app-owned AGENTS.md and copies the framework contract to docs/luckystack/AGENTS.md,',
         'the docs/luckystack deep-dives, skills, and a pre-commit hook that checks',
         'ADR/lesson numbering + AGENTS.md invariants (checks only, writes nothing).',
         'The indexes + dependency graph are a gitignored local cache, rebuilt by',
@@ -1566,7 +1566,8 @@ const CONSUMER_OWNED_DOCS = new Set([
 
 //? The framework's AGENTS.md is written against the framework repo layout, where
 //? its docs live at `docs/`. `copyAiDocs` puts those same docs under
-//? `docs/luckystack/` in a scaffolded project, so every in-body `docs/<X>`
+//? `docs/luckystack/` in a scaffolded project. The contract uses paths relative to
+//? the project root, so every in-body framework `docs/<X>`
 //? reference would otherwise point at a path that does not exist there (the
 //? historical "dead paths" defect: Rule 28 sent a consumer AI down ~26 of them
 //? every session). Rewrite them on copy, driven by what the bundle ACTUALLY
@@ -1930,7 +1931,7 @@ description: Interactive AI browser verification with agent-browser (navigate/cl
 
 Use the **agent-browser** CLI to verify a frontend flow against the LOCAL dev server.
 Always announce the action and get explicit user approval first (see the "AI Browser
-Testing" section of AGENTS.md + docs/luckystack/AI_BROWSER_TESTING.md).
+Testing" section of docs/luckystack/AGENTS.md + docs/luckystack/AI_BROWSER_TESTING.md).
 
 ## Setup (once, developer action)
 - Install: \`npm i -g agent-browser && agent-browser install\` (fetches Chrome-for-Testing), OR
@@ -3672,7 +3673,15 @@ const stripFrameworkOwnRecords = (docsDir: string): void => {
   }
 };
 
-//? Copy the framework AI docs (AGENTS.md, docs/, skills/, .claude/commands/,
+const APP_INSTRUCTIONS_TEMPLATE = `# {{PROJECT_TITLE}}
+
+Read \`docs/luckystack/AGENTS.md\` first for the framework contract. \`luckystack update\` maintains it, so do not edit it.
+Keep uncommitted local rules in \`AGENTS.local.md\`.
+
+## Project Rules
+`;
+
+//? Copy the framework AI docs (docs/luckystack/, skills/, .claude/commands/,
 //? branch-logs/README.md) into the scaffold, install the pre-commit AI-index hook,
 //? and wire the @luckystack/mcp server into .mcp.json. No-op when `aiInstructions`
 //? is off — callers gate on that before invoking.
@@ -3691,21 +3700,22 @@ export const copyAiDocs = (
   const bundledDir = path.resolve(__dirname, '..', 'framework-docs');
   const fromBundle = fs.existsSync(bundledDir);
   const base = fromBundle ? bundledDir : path.resolve(__dirname, '..', '..', '..');
-  if (!fs.existsSync(path.join(base, 'AGENTS.md'))) {
+  const frameworkDocsDir = path.join(base, 'docs');
+  const contractSource = path.join(fromBundle ? frameworkDocsDir : base, 'AGENTS.md');
+  if (!fs.existsSync(contractSource)) {
     throw new Error('[create-luckystack-app] AI instructions requested but AGENTS.md is missing from framework docs');
   }
 
   //? What the framework docs bundle actually contains — drives the AGENTS.md
   //? path rewrite below so it can never drift from the real doc set.
-  const frameworkDocsDir = path.join(base, 'docs');
   const frameworkDocEntries = fs.existsSync(frameworkDocsDir) ? fs.readdirSync(frameworkDocsDir) : [];
+  const targetDocs = path.join(targetDir, 'docs', 'luckystack');
 
   //? Only branch-logs/README.md is copied (not the framework's own log
   //? entries) — the consumer's first session initializes their own log file.
   const docsCopies: [string, string, boolean][] = [
     // [source, dest, isDirectory]
-    [path.join(base, 'AGENTS.md'),                                                 path.join(targetDir, 'AGENTS.md'),               false],
-    [path.join(base, 'docs'),                                                      path.join(targetDir, 'docs', 'luckystack'),      true],
+    [frameworkDocsDir,                                                            targetDocs,                                    true],
     [path.join(base, 'skills'),                                                    path.join(targetDir, 'skills'),                  true],
     [fromBundle ? path.join(base, 'claude-commands') : path.join(base, '.claude', 'commands'), path.join(targetDir, '.claude', 'commands'), true],
     [fromBundle ? path.join(base, 'branch-logs-README.md') : path.join(base, 'branch-logs', 'README.md'), path.join(targetDir, 'branch-logs', 'README.md'), false],
@@ -3719,7 +3729,7 @@ export const copyAiDocs = (
       //? verbatim: passing `vars` would silently rewrite {{…}} tokens used
       //? as documentation examples (e.g. in ARCHITECTURE_*.md) into concrete
       //? project-specific values in the consumer's docs/luckystack/ tree.
-      const treeVars = src === path.join(base, 'docs') ? {} : vars;
+      const treeVars = src === frameworkDocsDir ? {} : vars;
       copyTree(src, dst, treeVars);
     } else {
       fs.mkdirSync(path.dirname(dst), { recursive: true });
@@ -3728,20 +3738,18 @@ export const copyAiDocs = (
       //? consistently with the template tree. Binary files fall back to a raw
       //? byte copy.
       if (isTextFile(src)) {
-        let rendered = replacePlaceholders(fs.readFileSync(src, 'utf8'), vars);
-        //? Only the root AGENTS.md needs the framework-docs path rewrite — the
-        //? docs themselves are copied verbatim into docs/luckystack/, so their
-        //? own relative cross-references stay valid inside that tree.
-        if (path.basename(dst) === 'AGENTS.md') {
-          rendered = stripFrameworkOnlyBlocks(rewriteFrameworkDocPaths(rendered, frameworkDocEntries));
-        }
-        fs.writeFileSync(dst, rendered);
+        fs.writeFileSync(dst, replacePlaceholders(fs.readFileSync(src, 'utf8'), vars));
       } else {
         fs.copyFileSync(src, dst);
       }
     }
     copiedCount++;
   }
+
+  const contract = stripFrameworkOnlyBlocks(fs.readFileSync(contractSource, 'utf8'));
+  fs.mkdirSync(targetDocs, { recursive: true });
+  fs.writeFileSync(path.join(targetDocs, 'AGENTS.md'), rewriteFrameworkDocPaths(contract, frameworkDocEntries));
+  fs.writeFileSync(path.join(targetDir, 'AGENTS.md'), replacePlaceholders(APP_INSTRUCTIONS_TEMPLATE, vars));
 
   //? Framework-internal doc folders that are not consumer documentation —
   //? retired one-offs and in-flight planning notes. `bundleFrameworkDocs.mjs`

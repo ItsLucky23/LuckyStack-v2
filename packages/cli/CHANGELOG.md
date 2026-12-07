@@ -5,6 +5,12 @@ All notable changes to `@luckystack/cli` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.0] - 2026-12-07
+
+### Changed
+
+- Both scopes of `luckystack update` leave the app's root `AGENTS.md` and `CLAUDE.md` alone. The first update with a legacy baseline drops those entries and reports that the framework contract moved to `docs/luckystack/AGENTS.md` (ADR 0092).
+
 ## [0.18.0] - 2026-11-23
 
 ### Changed

@@ -26,8 +26,8 @@ generated index. One short paragraph.
 - **<Option Z>** — rejected because <reason>.
 
 (This section is the whole point of a decision record. If there were no real
-alternatives, this may not need a decision record. Do not automatically promote
-it into AGENTS.md User Project Rules; obtain approval for a new always-on rule.)
+alternatives, this may not need a decision record. Keep the decision here and
+obtain approval for a new always-on rule in the project's root AGENTS.md.)
 
 ## Consequences
 

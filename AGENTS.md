@@ -132,8 +132,4 @@ Obtain explicit approval before using a browser tool. Propose the smallest tool 
 
 Follow `docs/UPGRADING.md`. Explain security additions and breaking changes, obtain feature choices, keep dependency versions coherent, preserve consumer edits and manually owned schemas/secrets. Refresh installed code and framework-authored app files as separate actions. `.removed` markers are proposals, never automatic deletion instructions. Do not silently enable a newly available feature.
 
-## User Project Rules
-
-<!-- Consumer-owned rules below this marker are preserved by framework updates. -->
-
-(none yet — add project-specific rules below this line)
+In a consumer project, `luckystack update` maintains this contract at `docs/luckystack/AGENTS.md`. Keep project rules in the project's root `AGENTS.md`.

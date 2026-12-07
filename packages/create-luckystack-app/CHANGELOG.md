@@ -5,6 +5,12 @@ All notable changes to `create-luckystack-app` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.0] - 2026-12-07
+
+### Changed
+
+- The AI instructions option scaffolds a short app-owned root `AGENTS.md`. The update-managed framework contract lives at `docs/luckystack/AGENTS.md` (ADR 0092).
+
 ## [0.18.0] - 2026-11-23
 
 ### Changed

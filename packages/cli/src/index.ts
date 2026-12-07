@@ -57,13 +57,14 @@ remove <feature>  Drop one optional package (reverses add; login removal is guar
 docker check      Validate Docker assets, selected preset summary, and transport wiring.
 
 update            Refresh the framework-owned files the scaffold copied into this
-                  project (docs/luckystack, AGENTS.md, skills, .claude/commands,
+                  project (docs/luckystack, skills, .claude/commands,
                   generator scripts, shared eslint configs, route templates) from
                   the current framework version. Pristine files (hash matches the
                   .luckystack/scaffold.json baseline) are replaced; files YOU edited
                   get a \`<file>.new\` sidecar + a merge report in dump/ — nothing you
                   changed is ever overwritten. Never touches src/, functions/,
-                  config, prisma, or .env*.
+                  config, prisma, or .env*. Both scopes leave root AGENTS.md and
+                  CLAUDE.md to the app.
 update --app      Same, but ALSO refresh framework-authored files under the app tree
                   (src/ UI + routes, functions/, server/, luckystack/, config.ts,
                   tsconfig). New framework files (e.g. a feature's UI after an upgrade)

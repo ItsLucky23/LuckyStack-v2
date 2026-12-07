@@ -13,6 +13,7 @@ import {
   isTextFile as cliIsTextFile,
   choicesToFlags,
   isSafeWindowsScaffoldArg,
+  isUpdatablePath,
   normalizeScaffoldProjectName,
 } from './update';
 import {
@@ -21,8 +22,7 @@ import {
 import { isTextFile as scaffolderIsTextFile, normalizeChoices, VALID_FLAGS, DEFAULT_CHOICES } from '../../../create-luckystack-app/src/index';
 
 const SAMPLE_PATHS = [
-  'AGENTS.md',
-  'CLAUDE.md', // Historical consumers still need safe hash parity until manually retired.
+  'docs/luckystack/AGENTS.md',
   'docs/luckystack/ARCHITECTURE_API.md',
   'scripts/generateGraph.mjs',
   'scripts/generateTypeMaps.ts',
@@ -51,6 +51,12 @@ const SAMPLE_CONTENTS = [
 ];
 
 describe('update hash parity with the scaffolder manifest writer', () => {
+  it.each(['framework', 'app'] as const)('updates the shipped contract and excludes root instructions in %s scope', (scope) => {
+    expect(isUpdatablePath('docs/luckystack/AGENTS.md', scope)).toBe(true);
+    expect(isUpdatablePath('AGENTS.md', scope)).toBe(false);
+    expect(isUpdatablePath('CLAUDE.md', scope)).toBe(false);
+  });
+
   it('agrees on text-vs-binary classification for every safe-surface shape', () => {
     for (const samplePath of SAMPLE_PATHS) {
       expect(cliIsTextFile(samplePath), samplePath).toBe(scaffolderIsTextFile(samplePath));

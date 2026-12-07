@@ -4,7 +4,7 @@
 //? release flow (`scripts/publishPackages.mjs` → `build:packages`) always runs
 //? before publishing.
 //?
-//? WHY: the scaffold's `aiInstructions` option copies AGENTS.md / docs / skills /
+//? WHY: the scaffold's `aiInstructions` option copies the framework contract, docs, skills,
 //? .claude/commands / branch-logs/README.md into the new project. At runtime the
 //? installed package only has access to its OWN files — the monorepo root is not
 //? in the tarball — so without this bundle the copy silently no-ops for real
@@ -33,8 +33,8 @@ const EXCLUDED_DOC_DIRS = new Set(['_archive', 'plans']);
 
 //? [sourceRelativeToRepoRoot, destRelativeToOutDir, isDirectory]
 const ENTRIES = [
-  ['AGENTS.md', 'AGENTS.md', false],
   ['docs', 'docs', true],
+  ['AGENTS.md', path.join('docs', 'AGENTS.md'), false],
   ['skills', 'skills', true],
   [path.join('.claude', 'commands'), 'claude-commands', true],
   [path.join('branch-logs', 'README.md'), 'branch-logs-README.md', false],
