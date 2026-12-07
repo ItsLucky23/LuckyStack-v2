@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,6 +29,7 @@ beforeEach(() => {
   freshDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ls-upd-fresh-'));
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   fs.rmSync(consumerDir, { recursive: true, force: true });
   fs.rmSync(freshDir, { recursive: true, force: true });
 });
@@ -73,8 +74,9 @@ const project = (): ConsumerProject => ({
 
 describe('isSafeSurfacePath', () => {
   it('accepts the framework-owned bucket and rejects user code', () => {
-    expect(isSafeSurfacePath('AGENTS.md')).toBe(true);
-    expect(isSafeSurfacePath('CLAUDE.md')).toBe(true); // legacy retirement marker
+    expect(isSafeSurfacePath('AGENTS.md')).toBe(false);
+    expect(isSafeSurfacePath('CLAUDE.md')).toBe(false);
+    expect(isSafeSurfacePath('docs/luckystack/AGENTS.md')).toBe(true);
     expect(isSafeSurfacePath('docs/luckystack/ARCHITECTURE_API.md')).toBe(true);
     expect(isSafeSurfacePath('skills/custom/foo.md')).toBe(true);
     expect(isSafeSurfacePath('.claude/commands/save.md')).toBe(true);
@@ -92,8 +94,9 @@ describe('isSafeSurfacePath', () => {
 
 describe('isUpdatablePath (ADR 0025 --app scope)', () => {
   it('framework scope = bucket B only (never src/ or config)', () => {
-    expect(isUpdatablePath('AGENTS.md', 'framework')).toBe(true);
-    expect(isUpdatablePath('CLAUDE.md', 'framework')).toBe(true); // legacy manifest support
+    expect(isUpdatablePath('AGENTS.md', 'framework')).toBe(false);
+    expect(isUpdatablePath('CLAUDE.md', 'framework')).toBe(false);
+    expect(isUpdatablePath('docs/luckystack/AGENTS.md', 'framework')).toBe(true);
     expect(isUpdatablePath('scripts/generateTypeMaps.ts', 'framework')).toBe(true);
     expect(isUpdatablePath('src/_components/LoginForm.tsx', 'framework')).toBe(false);
     expect(isUpdatablePath('config.ts', 'framework')).toBe(false);
@@ -105,10 +108,12 @@ describe('isUpdatablePath (ADR 0025 --app scope)', () => {
     expect(isUpdatablePath('functions/session.ts', 'app')).toBe(true);
     expect(isUpdatablePath('config.ts', 'app')).toBe(true);
     expect(isUpdatablePath('tsconfig.server.json', 'app')).toBe(true);
-    expect(isUpdatablePath('AGENTS.md', 'app')).toBe(true); //? bucket B still included
+    expect(isUpdatablePath('docs/luckystack/AGENTS.md', 'app')).toBe(true);
   });
 
   it('app scope STILL never touches schema / deps / secrets / manifest', () => {
+    expect(isUpdatablePath('AGENTS.md', 'app')).toBe(false);
+    expect(isUpdatablePath('CLAUDE.md', 'app')).toBe(false);
     expect(isUpdatablePath('prisma/schema.prisma', 'app')).toBe(false);
     expect(isUpdatablePath('package.json', 'app')).toBe(false);
     expect(isUpdatablePath('package-lock.json', 'app')).toBe(false);
@@ -159,45 +164,66 @@ describe('choicesToFlags', () => {
   });
 });
 
-describe('AGENTS.md delivery to legacy projects', () => {
-  it('adds canonical AGENTS.md but preserves and flags customized CLAUDE.md for manual retirement', () => {
-    write(consumerDir, 'CLAUDE.md', 'my private project customizations\n');
-    manifestFor(consumerDir, { 'CLAUDE.md': 'upstream old instructions\n' });
-    write(freshDir, 'AGENTS.md', 'new design guidance\n');
-    manifestFor(freshDir, { 'AGENTS.md': 'new design guidance\n' }, { luckystackVersion: '0.9.0' });
+describe.each(['framework', 'app'] as const)('root instruction ownership (%s scope)', (scope) => {
+  const contract = 'docs/luckystack/AGENTS.md';
+  const note = 'The framework contract now lives in docs/luckystack/AGENTS.md. Root AGENTS.md and CLAUDE.md are app-owned and luckystack update never touches them. Consider replacing any framework sections in your root AGENTS.md with a pointer to docs/luckystack/AGENTS.md.';
 
-    const result = runUpdate(project(), {
-      cliVersion: '0.9.0',
-      renderFreshScaffold: () => ({ projectDir: freshDir, cleanup: () => undefined }),
-    });
-    expect(result.ok).toBe(true);
-    expect(fs.readFileSync(path.join(consumerDir, 'AGENTS.md'), 'utf8')).toBe('new design guidance\n');
-    expect(fs.readFileSync(path.join(consumerDir, 'CLAUDE.md'), 'utf8')).toBe('my private project customizations\n');
-    expect(fs.existsSync(path.join(consumerDir, 'CLAUDE.md.new'))).toBe(false);
-    expect(fs.existsSync(path.join(consumerDir, 'CLAUDE.md.removed'))).toBe(true);
-    const report = fs.readFileSync(path.join(consumerDir, 'dump', fs.readdirSync(path.join(consumerDir, 'dump'))[0] ?? ''), 'utf8');
-    expect(report).toContain('Compare its project-specific rules with AGENTS.md');
-    const updated = readScaffoldManifest(consumerDir);
-    expect(updated?.files.find((entry) => entry.path === 'AGENTS.md')?.sha256).toBe(sha('new design guidance\n'));
-    expect(updated?.files.find((entry) => entry.path === 'CLAUDE.md')?.sha256).toBe(sha('upstream old instructions\n'));
+  it.each([
+    ['AGENTS.md', ['AGENTS.md']],
+    ['CLAUDE.md', ['CLAUDE.md']],
+    ['both files', ['AGENTS.md', 'CLAUDE.md']],
+  ] as const)('migrates the baseline for %s and reports the change once', (_, tracked) => {
+    const rootFiles = ['AGENTS.md', 'CLAUDE.md'];
+    const localRules = 'my project rules\r\n';
+    const upstream = 'new framework contract\n';
+    for (const file of tracked) write(consumerDir, file, localRules);
+    manifestFor(consumerDir, Object.fromEntries(tracked.map((file) => [file, 'old framework instructions\n'])));
+    write(freshDir, contract, upstream);
+    //? Even a render that still records the root starter must never deliver it.
+    write(freshDir, 'AGENTS.md', 'new starter\n');
+    manifestFor(freshDir, { [contract]: upstream, 'AGENTS.md': 'new starter\n' }, { luckystackVersion: '0.19.0' });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const options = { scope, cliVersion: '0.19.0', renderFreshScaffold: freshOnly('0.19.0') };
+
+    expect(runUpdate(project(), options).ok).toBe(true);
+    for (const file of rootFiles) {
+      if (tracked.some((entry) => entry === file)) {
+        expect(fs.readFileSync(path.join(consumerDir, file), 'utf8')).toBe(localRules);
+      } else {
+        expect(fs.existsSync(path.join(consumerDir, file))).toBe(false);
+      }
+      expect(fs.existsSync(path.join(consumerDir, `${file}.new`))).toBe(false);
+      expect(fs.existsSync(path.join(consumerDir, `${file}.removed`))).toBe(false);
+    }
+    expect(fs.readFileSync(path.join(consumerDir, contract), 'utf8')).toBe(upstream);
+    expect(readScaffoldManifest(consumerDir)?.files).toEqual([{ path: contract, sha256: sha(upstream) }]);
+    const dump = path.join(consumerDir, 'dump');
+    const reports = fs.readdirSync(dump);
+    expect(reports).toEqual([expect.stringMatching(/\.log$/)]);
+    expect(fs.readFileSync(path.join(dump, String(reports[0])), 'utf8')).toContain(note);
+    expect(log).toHaveBeenCalledWith(note);
+
+    log.mockClear();
+    expect(runUpdate(project(), options).ok).toBe(true);
+    expect(log).not.toHaveBeenCalledWith(note);
+    const latestReport = log.mock.calls.flat().find((line) => String(line).startsWith('Report: '));
+    expect(fs.readFileSync(path.join(consumerDir, String(latestReport).slice('Report: '.length)), 'utf8')).not.toContain(note);
   });
 });
 
-// Legacy CLAUDE.md fixtures below verify updates from older scaffold versions;
-// new scaffold delivery is AGENTS-only (tested above and in agentsDelivery.test.ts).
 describe('planUpdate', () => {
   it('classifies add / unchanged / overwrite (pristine) / sidecar (modified)', () => {
     //? Consumer state: one pristine file, one user-modified file, one missing.
-    write(consumerDir, 'CLAUDE.md', 'old claude\n');
+    write(consumerDir, 'docs/luckystack/CONTRACT.md', 'old contract\n');
     write(consumerDir, 'docs/luckystack/GUIDE.md', 'USER EDITED\n');
     const consumerManifest = manifestFor(consumerDir, {
-      'CLAUDE.md': 'old claude\n',
+      'docs/luckystack/CONTRACT.md': 'old contract\n',
       'docs/luckystack/GUIDE.md': 'old guide\n',
     });
 
-    //? Fresh render: CLAUDE.md changed upstream, GUIDE.md changed upstream,
+    //? Fresh render: docs/luckystack/CONTRACT.md changed upstream, GUIDE.md changed upstream,
     //? one brand-new file, one file identical to the consumer's copy.
-    write(freshDir, 'CLAUDE.md', 'new claude\n');
+    write(freshDir, 'docs/luckystack/CONTRACT.md', 'new contract\n');
     write(freshDir, 'docs/luckystack/GUIDE.md', 'new guide\n');
     write(freshDir, 'skills/custom/new-skill.md', 'skill\n');
     write(consumerDir, '.claude/commands/save.md', 'same\n');
@@ -205,7 +231,7 @@ describe('planUpdate', () => {
     //? Out-of-surface fresh file must be ignored entirely.
     write(freshDir, 'src/page.tsx', 'export {}\n');
     const freshManifest = manifestFor(freshDir, {
-      'CLAUDE.md': 'new claude\n',
+      'docs/luckystack/CONTRACT.md': 'new contract\n',
       'docs/luckystack/GUIDE.md': 'new guide\n',
       'skills/custom/new-skill.md': 'skill\n',
       '.claude/commands/save.md': 'same\n',
@@ -215,7 +241,7 @@ describe('planUpdate', () => {
     const plan = planUpdate(consumerDir, consumerManifest, freshManifest);
     const byPath = Object.fromEntries(plan.entries.map((e) => [e.path, e.action]));
     expect(byPath).toEqual({
-      'CLAUDE.md': 'overwrite',
+      'docs/luckystack/CONTRACT.md': 'overwrite',
       'docs/luckystack/GUIDE.md': 'sidecar',
       'skills/custom/new-skill.md': 'add',
       '.claude/commands/save.md': 'unchanged',
@@ -248,22 +274,22 @@ describe('planUpdate', () => {
   });
 
   it('without a manifest, differing files are sidecar-only (never overwrite)', () => {
-    write(consumerDir, 'CLAUDE.md', 'old claude\n');
-    write(freshDir, 'CLAUDE.md', 'new claude\n');
-    const freshManifest = manifestFor(freshDir, { 'CLAUDE.md': 'new claude\n' });
+    write(consumerDir, 'docs/luckystack/CONTRACT.md', 'old contract\n');
+    write(freshDir, 'docs/luckystack/CONTRACT.md', 'new contract\n');
+    const freshManifest = manifestFor(freshDir, { 'docs/luckystack/CONTRACT.md': 'new contract\n' });
 
     const plan = planUpdate(consumerDir, null, freshManifest);
     expect(plan.manifestPresent).toBe(false);
     expect(plan.entries).toEqual([
-      { path: 'CLAUDE.md', action: 'sidecar', freshSha256: sha('new claude\n') },
+      { path: 'docs/luckystack/CONTRACT.md', action: 'sidecar', freshSha256: sha('new contract\n') },
     ]);
   });
 
   it('treats CRLF-only differences as unchanged (git autocrlf survival)', () => {
-    write(consumerDir, 'CLAUDE.md', 'line one\r\nline two\r\n');
-    write(freshDir, 'CLAUDE.md', 'line one\nline two\n');
-    const consumerManifest = manifestFor(consumerDir, { 'CLAUDE.md': 'line one\nline two\n' });
-    const freshManifest = manifestFor(freshDir, { 'CLAUDE.md': 'line one\nline two\n' });
+    write(consumerDir, 'docs/luckystack/CONTRACT.md', 'line one\r\nline two\r\n');
+    write(freshDir, 'docs/luckystack/CONTRACT.md', 'line one\nline two\n');
+    const consumerManifest = manifestFor(consumerDir, { 'docs/luckystack/CONTRACT.md': 'line one\nline two\n' });
+    const freshManifest = manifestFor(freshDir, { 'docs/luckystack/CONTRACT.md': 'line one\nline two\n' });
 
     const plan = planUpdate(consumerDir, consumerManifest, freshManifest);
     expect(plan.entries[0]?.action).toBe('unchanged');
@@ -272,18 +298,18 @@ describe('planUpdate', () => {
 
 describe('applyUpdate + runUpdate (injected fresh render)', () => {
   it('overwrites pristine, sidecars modified, adds new, refreshes the manifest, writes a report', () => {
-    write(consumerDir, 'CLAUDE.md', 'old claude\n');
+    write(consumerDir, 'docs/luckystack/CONTRACT.md', 'old contract\n');
     write(consumerDir, 'docs/luckystack/GUIDE.md', 'USER EDITED\n');
     manifestFor(consumerDir, {
-      'CLAUDE.md': 'old claude\n',
+      'docs/luckystack/CONTRACT.md': 'old contract\n',
       'docs/luckystack/GUIDE.md': 'old guide\n',
     });
 
-    write(freshDir, 'CLAUDE.md', 'new claude\n');
+    write(freshDir, 'docs/luckystack/CONTRACT.md', 'new contract\n');
     write(freshDir, 'docs/luckystack/GUIDE.md', 'new guide\n');
     write(freshDir, 'skills/custom/new-skill.md', 'skill\n');
     manifestFor(freshDir, {
-      'CLAUDE.md': 'new claude\n',
+      'docs/luckystack/CONTRACT.md': 'new contract\n',
       'docs/luckystack/GUIDE.md': 'new guide\n',
       'skills/custom/new-skill.md': 'skill\n',
     }, { luckystackVersion: '0.5.0' });
@@ -295,7 +321,7 @@ describe('applyUpdate + runUpdate (injected fresh render)', () => {
     expect(result.ok).toBe(true);
 
     //? Pristine file replaced; modified file untouched but has a .new twin.
-    expect(fs.readFileSync(path.join(consumerDir, 'CLAUDE.md'), 'utf8')).toBe('new claude\n');
+    expect(fs.readFileSync(path.join(consumerDir, 'docs/luckystack/CONTRACT.md'), 'utf8')).toBe('new contract\n');
     expect(fs.readFileSync(path.join(consumerDir, 'docs/luckystack/GUIDE.md'), 'utf8')).toBe('USER EDITED\n');
     expect(fs.readFileSync(path.join(consumerDir, 'docs/luckystack/GUIDE.md.new'), 'utf8')).toBe('new guide\n');
     expect(fs.readFileSync(path.join(consumerDir, 'skills/custom/new-skill.md'), 'utf8')).toBe('skill\n');
@@ -305,7 +331,7 @@ describe('applyUpdate + runUpdate (injected fresh render)', () => {
     expect(updated?.luckystackVersion).toBe('0.5.0');
     expect(updated?.updatedAt).toBeDefined();
     const hashes = Object.fromEntries((updated?.files ?? []).map((f) => [f.path, f.sha256]));
-    expect(hashes['CLAUDE.md']).toBe(sha('new claude\n'));
+    expect(hashes['docs/luckystack/CONTRACT.md']).toBe(sha('new contract\n'));
     expect(hashes['skills/custom/new-skill.md']).toBe(sha('skill\n'));
     expect(hashes['docs/luckystack/GUIDE.md']).toBe(sha('old guide\n'));
 
@@ -321,18 +347,18 @@ describe('applyUpdate + runUpdate (injected fresh render)', () => {
   it('flags a file the new version no longer ships with a .removed marker, never deleting it', () => {
     //? Two retired framework files the consumer still has on disk: one the
     //? developer edited, one pristine. Neither may be deleted by the update.
-    write(consumerDir, 'CLAUDE.md', 'old claude\n');
+    write(consumerDir, 'docs/luckystack/CONTRACT.md', 'old contract\n');
     write(consumerDir, 'scripts/generateRunbooks.mjs', 'retired generator\n');
     write(consumerDir, 'docs/luckystack/AI_RUNBOOKS.md', 'USER EDITED runbooks\n');
     manifestFor(consumerDir, {
-      'CLAUDE.md': 'old claude\n',
+      'docs/luckystack/CONTRACT.md': 'old contract\n',
       'scripts/generateRunbooks.mjs': 'retired generator\n',
       'docs/luckystack/AI_RUNBOOKS.md': 'old runbooks\n',
     });
 
     //? The fresh render no longer contains either retired file.
-    write(freshDir, 'CLAUDE.md', 'new claude\n');
-    manifestFor(freshDir, { 'CLAUDE.md': 'new claude\n' }, { luckystackVersion: '0.8.6' });
+    write(freshDir, 'docs/luckystack/CONTRACT.md', 'new contract\n');
+    manifestFor(freshDir, { 'docs/luckystack/CONTRACT.md': 'new contract\n' }, { luckystackVersion: '0.8.6' });
 
     const result = runUpdate(project(), {
       cliVersion: '0.8.6',
@@ -425,17 +451,17 @@ describe('applyUpdate + runUpdate (injected fresh render)', () => {
   });
 
   it('stamp-less mode: nothing overwritten, no manifest fabricated', () => {
-    write(consumerDir, 'CLAUDE.md', 'old claude\n');
-    write(freshDir, 'CLAUDE.md', 'new claude\n');
-    manifestFor(freshDir, { 'CLAUDE.md': 'new claude\n' });
+    write(consumerDir, 'docs/luckystack/CONTRACT.md', 'old contract\n');
+    write(freshDir, 'docs/luckystack/CONTRACT.md', 'new contract\n');
+    manifestFor(freshDir, { 'docs/luckystack/CONTRACT.md': 'new contract\n' });
 
     const result = runUpdate(project(), {
       cliVersion: '0.5.0',
       renderFreshScaffold: () => ({ projectDir: freshDir, cleanup: () => undefined }),
     });
     expect(result.ok).toBe(true);
-    expect(fs.readFileSync(path.join(consumerDir, 'CLAUDE.md'), 'utf8')).toBe('old claude\n');
-    expect(fs.existsSync(path.join(consumerDir, 'CLAUDE.md.new'))).toBe(true);
+    expect(fs.readFileSync(path.join(consumerDir, 'docs/luckystack/CONTRACT.md'), 'utf8')).toBe('old contract\n');
+    expect(fs.existsSync(path.join(consumerDir, 'docs/luckystack/CONTRACT.md.new'))).toBe(true);
     expect(fs.existsSync(path.join(consumerDir, MANIFEST_RELATIVE_PATH))).toBe(false);
   });
 
@@ -550,19 +576,19 @@ describe('.luckystackignore opt-out', () => {
 
   it('plans an ignored file as `ignored` instead of `add`, and writes nothing for it', () => {
     write(consumerDir, IGNORE_FILE_NAME, 'compose.yaml\n');
-    write(consumerDir, 'CLAUDE.md', 'old claude\n');
-    const consumerManifest = manifestFor(consumerDir, { 'CLAUDE.md': 'old claude\n' });
+    write(consumerDir, 'docs/luckystack/CONTRACT.md', 'old contract\n');
+    const consumerManifest = manifestFor(consumerDir, { 'docs/luckystack/CONTRACT.md': 'old contract\n' });
 
-    write(freshDir, 'CLAUDE.md', 'new claude\n');
+    write(freshDir, 'docs/luckystack/CONTRACT.md', 'new contract\n');
     write(freshDir, 'compose.yaml', 'services: {}\n');
     const freshManifest = manifestFor(freshDir, {
-      'CLAUDE.md': 'new claude\n',
+      'docs/luckystack/CONTRACT.md': 'new contract\n',
       'compose.yaml': 'services: {}\n',
     }, { luckystackVersion: '0.9.0' });
 
     const plan = planUpdate(consumerDir, consumerManifest, freshManifest, 'app');
     expect(Object.fromEntries(plan.entries.map((e) => [e.path, e.action]))).toEqual({
-      'CLAUDE.md': 'overwrite',
+      'docs/luckystack/CONTRACT.md': 'overwrite',
       'compose.yaml': 'ignored',
     });
 
@@ -594,25 +620,25 @@ describe('.luckystackignore opt-out', () => {
 describe('baseline refresh for files already at the new version (finding 020)', () => {
   it('records the fresh hash for an unchanged file whose recorded hash is older, so the next release overwrites it', () => {
     //? v1 recorded; the user took the v2 `.new` as-is, so local == v2 render.
-    write(consumerDir, 'AGENTS.md', 'v2 guidance\n');
-    manifestFor(consumerDir, { 'AGENTS.md': 'v1 guidance\n' });
-    write(freshDir, 'AGENTS.md', 'v2 guidance\n');
-    manifestFor(freshDir, { 'AGENTS.md': 'v2 guidance\n' }, { luckystackVersion: '0.5.0' });
+    write(consumerDir, 'docs/luckystack/AGENTS.md', 'v2 guidance\n');
+    manifestFor(consumerDir, { 'docs/luckystack/AGENTS.md': 'v1 guidance\n' });
+    write(freshDir, 'docs/luckystack/AGENTS.md', 'v2 guidance\n');
+    manifestFor(freshDir, { 'docs/luckystack/AGENTS.md': 'v2 guidance\n' }, { luckystackVersion: '0.5.0' });
 
     expect(runUpdate(project(), {
       cliVersion: '0.5.0',
       renderFreshScaffold: () => ({ projectDir: freshDir, cleanup: () => undefined }),
     }).ok).toBe(true);
     const hashes = Object.fromEntries((readScaffoldManifest(consumerDir)?.files ?? []).map((f) => [f.path, f.sha256]));
-    expect(hashes['AGENTS.md']).toBe(sha('v2 guidance\n'));
+    expect(hashes['docs/luckystack/AGENTS.md']).toBe(sha('v2 guidance\n'));
 
     //? The v3 release must now see a pristine file, not a user edit.
     const v3Dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ls-upd-v3-'));
     try {
-      write(v3Dir, 'AGENTS.md', 'v3 guidance\n');
-      const v3Manifest = manifestFor(v3Dir, { 'AGENTS.md': 'v3 guidance\n' }, { luckystackVersion: '0.6.0' });
+      write(v3Dir, 'docs/luckystack/AGENTS.md', 'v3 guidance\n');
+      const v3Manifest = manifestFor(v3Dir, { 'docs/luckystack/AGENTS.md': 'v3 guidance\n' }, { luckystackVersion: '0.6.0' });
       const plan = planUpdate(consumerDir, readScaffoldManifest(consumerDir), v3Manifest);
-      expect(plan.entries).toEqual([{ path: 'AGENTS.md', action: 'overwrite', freshSha256: sha('v3 guidance\n') }]);
+      expect(plan.entries).toEqual([{ path: 'docs/luckystack/AGENTS.md', action: 'overwrite', freshSha256: sha('v3 guidance\n') }]);
     } finally {
       fs.rmSync(v3Dir, { recursive: true, force: true });
     }

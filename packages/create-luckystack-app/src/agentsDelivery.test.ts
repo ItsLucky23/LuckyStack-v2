@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { copyAiDocs, isTextFile, replacePlaceholders, rewriteFrameworkDocPaths, stripFrameworkOnlyBlocks } from './index';
+import { copyAiDocs, isTextFile, rewriteFrameworkDocPaths, stripFrameworkOnlyBlocks } from './index';
 import { collectFileHashes, hashFileContent, writeScaffoldManifest } from './scaffoldManifest';
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 describe('AGENTS-only AI instruction delivery', () => {
-  it('bundles AGENTS.md rather than CLAUDE.md from an isolated framework', () => {
+  it('bundles the framework contract next to the framework docs', () => {
     const root = temp();
     const packageDir = path.join(root, 'packages', 'create-luckystack-app');
     const script = path.join(packageDir, 'scripts', 'bundleFrameworkDocs.mjs');
@@ -35,8 +35,10 @@ describe('AGENTS-only AI instruction delivery', () => {
     const result = spawnSync(process.execPath, [script], { encoding: 'utf8' });
     expect(result.status, result.stderr).toBe(0);
     const bundle = path.join(packageDir, 'framework-docs');
-    expect(fs.readFileSync(path.join(bundle, 'AGENTS.md'), 'utf8')).toBe('# Design guidance\n');
+    expect(fs.readFileSync(path.join(bundle, 'docs', 'AGENTS.md'), 'utf8')).toBe('# Design guidance\n');
+    expect(fs.existsSync(path.join(bundle, 'AGENTS.md'))).toBe(false);
     expect(fs.existsSync(path.join(bundle, 'CLAUDE.md'))).toBe(false);
+    expect(fs.existsSync(path.join(bundle, 'docs', 'CLAUDE.md'))).toBe(false);
     expect(fs.existsSync(path.join(bundle, 'docs', 'PRODUCT.md'))).toBe(false);
     expect(fs.existsSync(path.join(bundle, 'docs', 'ROADMAP.md'))).toBe(false);
     expect(fs.existsSync(path.join(bundle, 'docs', 'findings', '2026-01-01-audit'))).toBe(false);
@@ -59,21 +61,31 @@ describe('AGENTS-only AI instruction delivery', () => {
     const exists = fs.existsSync;
     vi.spyOn(fs, 'existsSync').mockImplementation((candidate) => {
       if (candidate === bundle) return true;
-      if (candidate === path.join(bundle, 'AGENTS.md')) return false;
+      if (candidate === path.join(bundle, 'docs', 'AGENTS.md')) return false;
       return exists(candidate);
     });
     expect(() => copyAiDocs(temp(), {}, '0.9.0')).toThrow('AGENTS.md is missing');
   });
 
-  it('scaffolds rewritten AGENTS.md with an accurate rendered manifest hash and no CLAUDE.md', () => {
+  it('scaffolds an app-owned starter and tracks only the framework contract', () => {
     // Test the source fallback independently of an ignored generated bundle.
     const bundle = path.join(REPO_ROOT, 'packages', 'create-luckystack-app', 'framework-docs');
     const exists = fs.existsSync;
     vi.spyOn(fs, 'existsSync').mockImplementation((candidate) => candidate === bundle ? false : exists(candidate));
     const target = temp();
-    copyAiDocs(target, { PROJECT_NAME: 'my-app' }, '0.9.0');
-    const agents = path.join(target, 'AGENTS.md');
-    expect(fs.existsSync(agents)).toBe(true);
+    copyAiDocs(target, { PROJECT_TITLE: 'My App' }, '0.9.0');
+    const starter = fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8');
+    expect(starter).toBe([
+      '# My App',
+      '',
+      'Read `docs/luckystack/AGENTS.md` first for the framework contract. `luckystack update` maintains it, so do not edit it.',
+      'Keep uncommitted local rules in `AGENTS.local.md`.',
+      '',
+      '## Project Rules',
+      '',
+    ].join('\n'));
+    const contract = 'docs/luckystack/AGENTS.md';
+    const agents = path.join(target, contract);
     expect(fs.existsSync(path.join(target, 'CLAUDE.md'))).toBe(false);
     for (const ownDoc of ['PRODUCT.md', 'ROADMAP.md']) {
       expect(fs.existsSync(path.join(target, 'docs', 'luckystack', ownDoc))).toBe(false);
@@ -84,7 +96,7 @@ describe('AGENTS-only AI instruction delivery', () => {
     expect(config).not.toContain('CLAUDE.md');
     const source = fs.readFileSync(path.join(REPO_ROOT, 'AGENTS.md'), 'utf8');
     const expected = stripFrameworkOnlyBlocks(rewriteFrameworkDocPaths(
-      replacePlaceholders(source, { PROJECT_NAME: 'my-app' }),
+      source,
       fs.readdirSync(path.join(REPO_ROOT, 'docs')),
     ));
     const rendered = fs.readFileSync(agents, 'utf8');
@@ -93,12 +105,16 @@ describe('AGENTS-only AI instruction delivery', () => {
     expect(rendered).toContain('`docs/PRODUCT.md`');
     expect(rendered).toContain('Follow `docs/luckystack/UPGRADING.md`.');
     expect(rendered).not.toContain('Follow `docs/UPGRADING.md`');
+    for (const reference of ['PACKAGE_OVERVIEW.md', 'UPGRADING.md', 'AGENTS.md']) {
+      expect(fs.existsSync(path.join(target, 'docs', 'luckystack', reference))).toBe(true);
+    }
     const manifest = writeScaffoldManifest(target, {
       luckystackVersion: '0.9.0', projectName: 'my-app', choices: {}, isTextFile,
     });
-    const entry = manifest.files.find((file) => file.path === 'AGENTS.md');
+    const entry = manifest.files.find((file) => file.path === contract);
     expect(entry?.sha256).toBe(hashFileContent(fs.readFileSync(agents), true));
+    expect(manifest.files.some((file) => file.path === 'AGENTS.md')).toBe(false);
     expect(manifest.files.some((file) => file.path === 'CLAUDE.md')).toBe(false);
-    expect(collectFileHashes(target, isTextFile).find((file) => file.path === 'AGENTS.md')).toEqual(entry);
+    expect(collectFileHashes(target, isTextFile).find((file) => file.path === contract)).toEqual(entry);
   });
 });
