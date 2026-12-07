@@ -10,7 +10,7 @@ Do not silently enable new features. Explain relevant security additions and bre
 
 1. Determine the installed and target versions from package metadata. Read the intervening package changelogs; if the installed copies do not include the target, obtain the target changelogs before claiming to know the gap. Keep the installed LuckyStack package set on a coherent release.
 2. With approval, update dependency versions and install using the project's recorded package manager. Dependency installation delivers library code, not every framework-authored file in the application.
-3. Read the target package `AGENTS.md` and relevant source/types for constraints. Older releases may still carry the previous instruction filename; do not discard local rules during that transition.
+3. Read the target package `AGENTS.md` and relevant source/types for constraints.
 4. Refresh framework-authored files:
 
    ```sh
@@ -28,7 +28,7 @@ Do not silently enable new features. Explain relevant security additions and bre
 - Keep real secrets and database schemas out of automated replacement decisions.
 - A project with no trustworthy scaffold baseline requires manual review of proposed files, not guessed ownership.
 - Use `.luckystackignore` for framework files the project deliberately refuses. Deleting a local copy alone is not a durable opt-out: the next update may propose it again.
-- During the `AGENTS.md` transition, merge developer-specific rules from old instruction files into the canonical file before approving their removal. Do not automatically erase a customized legacy file.
+- Since 0.19.0, the framework contract lives at `docs/luckystack/AGENTS.md`. Both update scopes leave the app's root `AGENTS.md` and `CLAUDE.md` alone. Review your root `AGENTS.md` and consider replacing copied framework sections with a pointer to the contract. Keep your project rules.
 - Changelog gaps are missing evidence. Consult target source/tests and established rationale; do not reconstruct defaults from stale config tables or promise an upgrade is non-breaking.
 
 See [ARCHITECTURE_PACKAGING.md](ARCHITECTURE_PACKAGING.md) for the ownership rationale and the installed CLI's command help for current options.
