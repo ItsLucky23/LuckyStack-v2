@@ -16,7 +16,7 @@
   },
   "engines": {
     "node": ">=22.13.0",
-    "bun": ">=1.3.3"
+    "bun": ">=1.4.5"
   },
   "workspaces": [
     "packages/*"
@@ -54,7 +54,7 @@
     "lint:all": "npm run lint",
     "lint:packages": "eslint \"packages/*/src/**/*.ts\" --cache --cache-location .eslintcache --ignore-pattern \"**/*.generated.*\" --ignore-pattern \"**/*.test.ts\" --ignore-pattern \"packages/devkit/src/templates/page_*.template.ts\"",
     "generateArtifacts": "node scripts/runParallel.mjs \"tsx --tsconfig tsconfig.server.json scripts/generateTypeMaps.ts\" \"tsx --tsconfig tsconfig.server.json scripts/generateServerRequests.ts\"",
-    "typecheck": "node node_modules/@typescript/native/bin/tsc -b",
+    "typecheck": "node scripts/withThreads.mjs --max-threads 4 bun check -b --no-pretty --all --threads {threads}",
     "buildClient": "tsx --tsconfig tsconfig.server.json scripts/generateTypeMaps.ts && node scripts/runParallel.mjs \"npm run typecheck\" \"vite build\"",
     "buildServer": "npm run generateArtifacts && node scripts/bundleServer.mjs",
     "build": "npm run build:packages && npm run generateArtifacts && node scripts/runParallel.mjs \"2:npm run typecheck\" \"vite build && node scripts/bundleServer.mjs\"",

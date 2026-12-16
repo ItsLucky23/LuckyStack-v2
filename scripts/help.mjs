@@ -51,7 +51,7 @@ const META = {
   test: { desc: 'Full test run: per-route business-logic tests + auto-sweep (contract/auth/rate-limit/fuzz).', example: 'npm run test' },
   'test:unit': { desc: 'Run the Vitest unit suite.', example: 'npm run test:unit' },
   'test:integration': { desc: 'Run integration tests (need Redis/DB infra).', example: 'npm run test:integration' },
-  typecheck: { desc: 'Type-check the project with TypeScript 7 without emitting files.', example: 'npm run typecheck' },
+  typecheck: { desc: 'Type-check the project with Bun (bun check).', example: 'bun run typecheck' },
 
   // Lint
   lint: { desc: 'Lint client, server and packages in one multi-threaded ESLint run.', example: 'npm run lint' },

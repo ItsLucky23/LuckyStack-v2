@@ -73,6 +73,11 @@ jobs:
       #
       # Unit tests, not `npm run test`: that live-server sweep hits a running
       # dev server, which CI does not have. The sweep stays a local/dev gate.
+      - name: Set up Bun for typechecking
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.5"
+
       - name: Verify (lint, typecheck, build, unit tests in parallel)
         run: npm run verify
 

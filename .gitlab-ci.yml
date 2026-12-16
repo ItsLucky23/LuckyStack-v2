@@ -115,7 +115,7 @@ lint:
 # 2. BUILD STAGE
 #    Installs dependencies and runs the full production build:
 #      - Generates type-maps & server request artifacts
-#      - Compiles TypeScript (tsc -b)
+#      - Checks TypeScript project references with Bun
 #      - Bundles the React client with Vite  →  dist/
 #      - Bundles the Node server with esbuild  →  dist/server.js
 #
@@ -137,6 +137,7 @@ build:
       policy: pull-push
   script:
     - npm ci --prefer-offline
+    - npm install --global --include=optional bun@1.4.5
     - npm run build
   artifacts:
     name: "YOURSERVER-dist-$CI_COMMIT_SHORT_SHA"
