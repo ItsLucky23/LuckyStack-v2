@@ -231,7 +231,20 @@ export const initializeApis = async () => {
   }
 };
 
-export const upsertApiFromFile = async (filePath: string): Promise<void> => {
+export interface RouteReloadOptions {
+  /**
+   * Read types from the current TypeScript Program instead of building a new
+   * one. Only for a caller that already invalidated the Program for the change
+   * it is processing, like a hot-reload round; the default always sees the
+   * files as they are on disk.
+   */
+  reuseProgram?: boolean;
+}
+
+export const upsertApiFromFile = async (
+  filePath: string,
+  { reuseProgram = false }: RouteReloadOptions = {},
+): Promise<void> => {
   if (isIgnoredPath(path.resolve(filePath))) return;
   const routeMeta = resolveApiRouteMetaFromPath(filePath);
   if (!routeMeta) {
@@ -245,8 +258,7 @@ export const upsertApiFromFile = async (filePath: string): Promise<void> => {
     return;
   }
 
-  invalidateProgramCache();
-  clearRuntimeTypeResolverCache();
+  if (!reuseProgram) invalidateProgramCache();
 
   const [err, module] = await tryCatch(async () => importFile(routeMeta.absolutePath));
   if (err) {
@@ -280,14 +292,16 @@ export const upsertApiFromFile = async (filePath: string): Promise<void> => {
   };
 };
 
-export const removeApiFromFile = (filePath: string): void => {
+export const removeApiFromFile = (
+  filePath: string,
+  { reuseProgram = false }: RouteReloadOptions = {},
+): void => {
   const routeMeta = resolveApiRouteMetaFromPath(filePath);
   if (!routeMeta) {
     return;
   }
 
-  invalidateProgramCache();
-  clearRuntimeTypeResolverCache();
+  if (!reuseProgram) invalidateProgramCache();
   delete devApis[routeMeta.routeKey];
 };
 
@@ -372,7 +386,10 @@ export const initializeSyncs = async () => {
   }
 };
 
-export const upsertSyncFromFile = async (filePath: string): Promise<void> => {
+export const upsertSyncFromFile = async (
+  filePath: string,
+  { reuseProgram = false }: RouteReloadOptions = {},
+): Promise<void> => {
   if (isIgnoredPath(path.resolve(filePath))) return;
   const routeMeta = resolveSyncRouteMetaFromPath(filePath);
   if (!routeMeta) {
@@ -386,8 +403,7 @@ export const upsertSyncFromFile = async (filePath: string): Promise<void> => {
     return;
   }
 
-  invalidateProgramCache();
-  clearRuntimeTypeResolverCache();
+  if (!reuseProgram) invalidateProgramCache();
 
   const [err, module] = await tryCatch(async () => importFile(routeMeta.absolutePath));
   if (err) {
@@ -431,14 +447,16 @@ export const upsertSyncFromFile = async (filePath: string): Promise<void> => {
   devSyncs[routeMeta.routeKey] = resolvedSyncModule.main;
 };
 
-export const removeSyncFromFile = (filePath: string): void => {
+export const removeSyncFromFile = (
+  filePath: string,
+  { reuseProgram = false }: RouteReloadOptions = {},
+): void => {
   const routeMeta = resolveSyncRouteMetaFromPath(filePath);
   if (!routeMeta) {
     return;
   }
 
-  invalidateProgramCache();
-  clearRuntimeTypeResolverCache();
+  if (!reuseProgram) invalidateProgramCache();
   delete devSyncs[routeMeta.routeKey];
 };
 

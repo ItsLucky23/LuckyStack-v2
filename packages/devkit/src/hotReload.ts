@@ -27,8 +27,9 @@ import {
 import {
   generateTypeMapFile,
 } from "./typeMapGenerator.js";
-import { findDependentRouteFiles, invalidateGraphForFile } from "./importDependencyGraph";
+import { findAffectedTargets, hasSourceChangedSince, invalidateGraphForFile, isTestPath } from "./importDependencyGraph";
 import { isPrismaClientMissing, runPrismaGenerate } from "./prismaClientCheck";
+import { disposeTsApi, getServerProgramStartedAt, invalidateProgramCache } from "./typeMap/tsApi";
 import {
   tryCatch,
   getProjectConfig,
@@ -59,73 +60,63 @@ const isGeneratedPath = (normalizedPath: string): boolean => {
 };
 
 // ---------------------------------------------------------------------------
-// Type-map queue
+// Save round
 // ---------------------------------------------------------------------------
 
-/**
- * Creates a self-contained type-map regeneration queue that coalesces
- * concurrent save bursts into a single run via setImmediate.
- */
-//? setImmediate only DEFERS the run until the current event finishes; the
-//? generation itself is synchronous (the TypeScript API talks to its process
+//? Everything the file events of one debounce burst asked for. A round takes
+//? the whole object and leaves a fresh one for events that arrive meanwhile.
+const createPendingRound = () => ({
+  routeUpserts: new Set<string>(),
+  routeDeletes: new Set<string>(),
+  //? Deleted sync SERVER files whose paired client still needs its types inlined.
+  deletedSyncServers: new Set<string>(),
+  //? Changed files that are not routes themselves. The round looks up what
+  //? depends on all of them at once; that lookup reads the import graph of the
+  //? whole project, so it must not run per file event.
+  changedDependencies: new Set<string>(),
+  reloadFunctions: false,
+  regenerateTypeMap: false,
+});
+
+//? Inline the last generated `clientInput` into the client of each deleted
+//? sync server, before the type map is regenerated without that route.
+const migrateClientsOfDeletedSyncServers = async (serverPaths: Iterable<string>) => {
+  for (const serverPath of serverPaths) {
+    //? Restored within the debounce window (rename back, checkout): the
+    //? client still has its server, so it keeps the generated types.
+    if (fs.existsSync(serverPath)) continue;
+    const clientPath = getPairedSyncFile(serverPath);
+    if (!clientPath || !fs.existsSync(clientPath)) continue;
+
+    // Extract clientInput types from generated types file (server file is already deleted)
+    const clientInputTypes = extractClientInputFromGeneratedTypes(
+      extractSyncPagePath(serverPath),
+      extractSyncName(serverPath),
+      extractSyncVersion(serverPath),
+    );
+
+    // Fall back to a placeholder block when types couldn't be extracted from generated file.
+    await updateClientFileForDeletedServer(
+      clientPath,
+      clientInputTypes ?? '{\n    // Types were in _server.ts - please add them here\n  }',
+    );
+  }
+};
+
+//? The generation is synchronous (the TypeScript API talks to its process
 //? through blocking calls), so the dev server answers no request while it
 //? runs. Accepted for development; the logged duration makes the pause
 //? visible instead of looking like a hung request.
-const createTypeMapQueue = () => {
-  const queue = { pending: false, running: false };
-
-  const run = () => {
-    queue.running = true;
-    queue.pending = false;
-    setImmediate(() => {
-      void (async () => {
-        const startedAt = Date.now();
-        const [err] = await tryCatch(() => { generateTypeMapFile({ quiet: true }); });
-        const durationMs = Date.now() - startedAt;
-        if (err) {
-          console.log(`[HotReload] type map regeneration failed after ${durationMs}ms: ${String(err)}`, 'red');
-        } else {
-          console.log(`[HotReload] type map regenerated in ${durationMs}ms (the server answered no requests meanwhile)`, 'green');
-        }
-        queue.running = false;
-        if (queue.pending) {
-          run();
-        }
-      })();
-    });
-  };
-
-  const request = () => {
-    if (queue.running) {
-      queue.pending = true;
-      return;
-    }
-    run();
-  };
-
-  return { request };
+const regenerateTypeMap = async (): Promise<void> => {
+  const startedAt = Date.now();
+  const [err] = await tryCatch(() => { generateTypeMapFile({ quiet: true, reuseProgram: true }); });
+  const durationMs = Date.now() - startedAt;
+  if (err) {
+    console.log(`[HotReload] type map regeneration failed after ${durationMs}ms: ${String(err)}`, 'red');
+  } else {
+    console.log(`[HotReload] type map regenerated in ${durationMs}ms (the server answered no requests meanwhile)`, 'green');
+  }
 };
-
-// ---------------------------------------------------------------------------
-// Pending change sets
-// ---------------------------------------------------------------------------
-
-/**
- * Bundles the mutable sets that track pending API/Sync add/delete
- * operations so they travel as a single value rather than separate
- * variables inside the watcher closure.
- */
-const createPendingChangeSets = () => ({
-  apiUpserts: new Set<string>(),
-  apiDeletes: new Set<string>(),
-  syncUpserts: new Set<string>(),
-  syncDeletes: new Set<string>(),
-  //? Deleted sync SERVER files whose paired client still needs its types
-  //? inlined. A set the sync task drains, not a closure handed to the
-  //? scheduler: any later sync event in the debounce window replaces the
-  //? scheduled task, and a closure would be dropped with it.
-  deletedSyncServers: new Set<string>(),
-});
 
 // ---------------------------------------------------------------------------
 // Path classifiers
@@ -138,36 +129,22 @@ const createPendingChangeSets = () => ({
 interface PathSegments {
   apiMarkerSlash: string;
   syncMarkerSlash: string;
-  apiMarkerNoLead: string;
-  syncMarkerNoLead: string;
-  srcSegment: string;
-  sharedSegment: string;
   localesSegment: string;
-  serverFunctionsSegments: string[];
 }
 
 const buildPathSegments = (): PathSegments => {
   const rules = getRoutingRules();
   const pathsCfg = getProjectConfig().paths;
   const srcSegment = `/${pathsCfg.srcDir.replaceAll('\\', '/')}/`;
-  const sharedSegment = `/${pathsCfg.sharedDir.replaceAll('\\', '/')}/`;
   return {
     apiMarkerSlash: `/${rules.apiMarker}/`,
     syncMarkerSlash: `/${rules.syncMarker}/`,
-    apiMarkerNoLead: `${rules.apiMarker}/`,
-    syncMarkerNoLead: `${rules.syncMarker}/`,
-    srcSegment,
-    sharedSegment,
     localesSegment: `${srcSegment}_locales/`,
-    serverFunctionsSegments: pathsCfg.serverFunctionDirs.map(
-      (dir) => `/${dir.replaceAll('\\', '/')}/`,
-    ),
   };
 };
 
-const makeIsInServerFunctionsDir = (segments: PathSegments) =>
-  (normalizedPath: string): boolean =>
-    segments.serverFunctionsSegments.some((seg) => normalizedPath.includes(seg));
+const isTypeScriptFile = (normalizedPath: string): boolean =>
+  normalizedPath.endsWith('.ts') || normalizedPath.endsWith('.tsx');
 
 //? A route file is route surface under a marker. A private helper
 //? (`_api/_lib/x.ts`) or a co-located test under the marker is NOT: it is an
@@ -178,37 +155,6 @@ const makeIsRouteFile = (segments: PathSegments) =>
     (normalizedPath.includes(segments.apiMarkerSlash) || normalizedPath.includes(segments.syncMarkerSlash))
     && isRouteSurfaceFile(normalizedPath);
 
-const makeIsRouteDependencyFile = (segments: PathSegments, isRouteFile: (p: string) => boolean) =>
-  (normalizedPath: string): boolean => {
-    if (!normalizedPath.endsWith('.ts') && !normalizedPath.endsWith('.tsx')) return false;
-    if (!normalizedPath.includes(segments.srcSegment)) return false;
-    if (isRouteFile(normalizedPath)) return false;
-    if (isGeneratedPath(normalizedPath)) return false;
-    return true;
-  };
-
-const makeIsSharedDependencyFile = (
-  segments: PathSegments,
-  isInServerFunctionsDir: (p: string) => boolean,
-) =>
-  (normalizedPath: string): boolean => {
-    if (!(normalizedPath.endsWith('.ts') || normalizedPath.endsWith('.tsx'))) return false;
-    if (normalizedPath.includes(segments.sharedSegment)) return true;
-    return isInServerFunctionsDir(normalizedPath);
-  };
-
-const makeIsTypeMapRelevantFile = (segments: PathSegments, isRouteFile: (p: string) => boolean) =>
-  (normalizedPath: string): boolean => {
-    if (isGeneratedPath(normalizedPath)) return false;
-    if (!(normalizedPath.endsWith('.ts') || normalizedPath.endsWith('.tsx'))) return false;
-    if (isRouteFile(normalizedPath)) return false;
-    return (
-      normalizedPath.includes(segments.srcSegment)
-      || normalizedPath.endsWith('/config.ts')
-      || normalizedPath.includes(segments.sharedSegment)
-    );
-  };
-
 const makeIsLocaleFile = (segments: PathSegments) =>
   (normalizedPath: string): boolean =>
     normalizedPath.includes(segments.localesSegment) && normalizedPath.endsWith('.json');
@@ -217,7 +163,7 @@ const makeIsLocaleFile = (segments: PathSegments) =>
 // Reload scheduler
 // ---------------------------------------------------------------------------
 
-type ReloadKey = 'api' | 'sync' | 'functions' | 'typemap' | 'locales';
+type ReloadKey = 'round' | 'locales';
 
 /**
  * Creates a debounced task scheduler keyed by reload category.
@@ -306,156 +252,134 @@ export const setupWatchers = () => {
   if (!isDevMode) return;
 
   const segments = buildPathSegments();
-  const isInServerFunctionsDir = makeIsInServerFunctionsDir(segments);
   const isRouteFile = makeIsRouteFile(segments);
-  const isRouteDependencyFile = makeIsRouteDependencyFile(segments, isRouteFile);
-  const isSharedDependencyFile = makeIsSharedDependencyFile(segments, isInServerFunctionsDir);
-  const isTypeMapRelevantFile = makeIsTypeMapRelevantFile(segments, isRouteFile);
   const isLocaleFile = makeIsLocaleFile(segments);
 
-  const typeMap = createTypeMapQueue();
-  const pending = createPendingChangeSets();
   const scheduleReload = createReloadScheduler(() => getProjectConfig().dev.hotReloadDebounceMs);
+  const isApiRoute = (routePath: string): boolean => routePath.includes(segments.apiMarkerSlash);
 
-  const processPendingApiChanges = async ({ regenerateTypeMap = false }: { regenerateTypeMap?: boolean } = {}) => {
-    const deletePaths = [...pending.apiDeletes];
-    const upsertPaths = [...pending.apiUpserts];
-    pending.apiDeletes.clear();
-    pending.apiUpserts.clear();
+  let pending = createPendingRound();
+  let roundRunning = false;
+  let roundRequested = false;
 
-    if (regenerateTypeMap) {
-      console.log(`[HotReload] API routes changed (add/delete), scheduling type map regeneration`, 'blue');
-      typeMap.request();
-    }
-
-    for (const deletePath of deletePaths) {
-      removeApiFromFile(deletePath);
-      console.log(`[HotReload] API removed: ${deletePath}`, 'yellow');
-    }
-
-    //? A reload also rebuilds the TypeScript Program to read the input type,
-    //? which blocks like type-map generation does — hence the duration.
-    for (const upsertPath of upsertPaths) {
-      const startedAt = Date.now();
-      await upsertApiFromFile(upsertPath);
-      console.log(`[HotReload] API reloaded in ${Date.now() - startedAt}ms: ${upsertPath}`, 'green');
+  //? Runs one piece of work that owns the TypeScript Program, never two at
+  //? once. The compiler process always stops at the end: it holds the whole
+  //? Program in memory, and a round without type-map generation would
+  //? otherwise leave it running until the next save.
+  const runExclusively = async (work: () => Promise<void>): Promise<void> => {
+    roundRunning = true;
+    try {
+      await work();
+    } finally {
+      disposeTsApi();
+      roundRunning = false;
+      if (roundRequested) {
+        roundRequested = false;
+        scheduleRound();
+      }
     }
   };
 
-  //? Inline the last generated `clientInput` into the client of each deleted
-  //? sync server, before the type map is regenerated without that route.
-  const migrateClientsOfDeletedSyncServers = async () => {
-    const serverPaths = [...pending.deletedSyncServers];
-    pending.deletedSyncServers.clear();
-
-    for (const serverPath of serverPaths) {
-      //? Restored within the debounce window (rename back, checkout): the
-      //? client still has its server, so it keeps the generated types.
-      if (fs.existsSync(serverPath)) continue;
-      const clientPath = getPairedSyncFile(serverPath);
-      if (!clientPath || !fs.existsSync(clientPath)) continue;
-
-      // Extract clientInput types from generated types file (server file is already deleted)
-      const clientInputTypes = extractClientInputFromGeneratedTypes(
-        extractSyncPagePath(serverPath),
-        extractSyncName(serverPath),
-        extractSyncVersion(serverPath),
-      );
-
-      // Fall back to a placeholder block when types couldn't be extracted from generated file.
-      await updateClientFileForDeletedServer(
-        clientPath,
-        clientInputTypes ?? '{\n    // Types were in _server.ts - please add them here\n  }',
-      );
-    }
+  const scheduleRound = (): void => {
+    scheduleReload('round', async () => {
+      if (roundRunning) {
+        roundRequested = true;
+        return;
+      }
+      await runExclusively(processRound);
+    });
   };
 
-  const processPendingSyncChanges = async ({ regenerateTypeMap = false }: { regenerateTypeMap?: boolean } = {}) => {
-    await migrateClientsOfDeletedSyncServers();
-
-    const deletePaths = [...pending.syncDeletes];
-    const upsertPaths = [...pending.syncUpserts];
-    pending.syncDeletes.clear();
-    pending.syncUpserts.clear();
-
-    if (regenerateTypeMap) {
-      console.log(`[HotReload] Sync routes changed (add/delete), scheduling type map regeneration`, 'blue');
-      typeMap.request();
-    }
-
-    for (const deletePath of deletePaths) {
-      removeSyncFromFile(deletePath);
-      console.log(`[HotReload] Sync removed: ${deletePath}`, 'yellow');
-    }
-
-    for (const upsertPath of upsertPaths) {
-      const startedAt = Date.now();
-      await upsertSyncFromFile(upsertPath);
-      console.log(`[HotReload] Sync reloaded in ${Date.now() - startedAt}ms: ${upsertPath}`, 'green');
-    }
+  const queueRouteUpsert = (routePath: string): void => {
+    pending.routeDeletes.delete(routePath);
+    pending.routeUpserts.add(routePath);
+    pending.regenerateTypeMap = true;
+    scheduleRound();
   };
 
-  /** Returns true when the dev server is about to restart instead. */
-  const enqueueAffectedRoutesFromDependency = (changedPath: string): boolean => {
-    const affectedRoutes = findDependentRouteFiles(changedPath);
+  const queueDependencyChange = (changedPath: string): void => {
+    pending.changedDependencies.add(changedPath);
+    scheduleRound();
+  };
 
+  /** The routes to reload, or null when the dev server is about to restart instead. */
+  const resolveRoutesToReload = (changedSummary: string, affectedRoutes: Set<string>): Set<string> | null => {
     if (affectedRoutes.size === 0) {
-      console.log(`[HotReload] No API/Sync routes depend on: ${changedPath}`, 'yellow');
-      return false;
+      console.log(`[HotReload] No API/Sync routes depend on: ${changedSummary}`, 'yellow');
+      return affectedRoutes;
     }
 
     //? Re-importing a route with the loader's `?v=` query does NOT re-evaluate
     //? the modules the route imports: the ESM loader caches those by their
     //? plain URL, so the route would keep running the OLD code of this file.
     //? Only a new process runs the new code, so ask the supervisor to restart.
-    if (requestDevServerRestart(changedPath)) {
+    if (requestDevServerRestart(changedSummary)) {
       console.log(
-        `[HotReload] Dependency changed: ${changedPath} -> restarting the dev server (${affectedRoutes.size} route(s) import it)`,
+        `[HotReload] Dependency changed: ${changedSummary} -> restarting the dev server (${affectedRoutes.size} route(s) import it)`,
         'blue'
       );
-      return true;
+      return null;
     }
 
-    //? Not supervised: reloading still refreshes the routes' input types (the
-    //? Program is rebuilt), but their handlers keep the old dependency code.
+    //? Not supervised: reloading still refreshes the routes' input types, but
+    //? their handlers keep the old dependency code.
     console.log(
-      `[HotReload] ${changedPath} changed, but routes that import it keep running its old code until you restart the dev server (the supervised \`npm run server\` restarts automatically)`,
+      `[HotReload] ${changedSummary} changed, but routes that import it keep running its old code until you restart the dev server (the supervised \`npm run server\` restarts automatically)`,
       'yellow'
     );
-
-    let queuedApiCount = 0;
-    let queuedSyncCount = 0;
-
-    for (const routePath of affectedRoutes) {
-      if (routePath.includes(segments.apiMarkerSlash)) {
-        pending.apiDeletes.delete(routePath);
-        pending.apiUpserts.add(routePath);
-        queuedApiCount += 1;
-      } else if (routePath.includes(segments.syncMarkerSlash)) {
-        pending.syncDeletes.delete(routePath);
-        pending.syncUpserts.add(routePath);
-        queuedSyncCount += 1;
-      }
-    }
-
+    const apiCount = [...affectedRoutes].filter((routePath) => isApiRoute(routePath)).length;
     console.log(
-      `[HotReload] Dependency changed: ${changedPath} -> queued ${queuedApiCount} API and ${queuedSyncCount} Sync route reloads`,
+      `[HotReload] Dependency changed: ${changedSummary} -> queued ${apiCount} API and ${affectedRoutes.size - apiCount} Sync route reloads`,
       'blue'
     );
+    return affectedRoutes;
+  };
 
-    if (queuedApiCount > 0) {
-      scheduleReload('api', async () => {
-        await processPendingApiChanges();
-      });
+  const processRound = async (): Promise<void> => {
+    const round = pending;
+    pending = createPendingRound();
+
+    //? First, also when the server is about to restart: the restarted server
+    //? generates types without the deleted route, and then they are gone.
+    await migrateClientsOfDeletedSyncServers(round.deletedSyncServers);
+
+    if (round.changedDependencies.size > 0) {
+      const { routes, typeMapAffected } = findAffectedTargets(round.changedDependencies);
+      const [first = '', ...others] = round.changedDependencies;
+      //? A branch switch can touch hundreds of files; name one, count the rest.
+      const changedSummary = others.length === 0 ? first : `${first} and ${others.length} more file(s)`;
+      const routesToReload = resolveRoutesToReload(changedSummary, routes);
+      if (!routesToReload) return; //? the restarted server loads everything fresh
+      for (const routePath of routesToReload) round.routeUpserts.add(routePath);
+      if (typeMapAffected) round.regenerateTypeMap = true;
     }
 
-    if (queuedSyncCount > 0) {
-      scheduleReload('sync', async () => {
-        await processPendingSyncChanges();
-      });
+    //? Once per round, not per route: building the Program is by far the most
+    //? expensive step and nothing below changes a source file. A save that lands
+    //? while this round runs gets its own round, and with it a new Program.
+    invalidateProgramCache();
+
+    for (const deletePath of round.routeDeletes) {
+      const [label, remove] = isApiRoute(deletePath)
+        ? (['API', removeApiFromFile] as const)
+        : (['Sync', removeSyncFromFile] as const);
+      remove(deletePath, { reuseProgram: true });
+      console.log(`[HotReload] ${label} removed: ${deletePath}`, 'yellow');
     }
 
-    return false;
+    //? The first reload also builds the TypeScript Program to read the input
+    //? type, which blocks like type-map generation does — hence the duration.
+    for (const upsertPath of round.routeUpserts) {
+      const [label, upsert] = isApiRoute(upsertPath)
+        ? (['API', upsertApiFromFile] as const)
+        : (['Sync', upsertSyncFromFile] as const);
+      const startedAt = Date.now();
+      await upsert(upsertPath, { reuseProgram: true });
+      console.log(`[HotReload] ${label} reloaded in ${Date.now() - startedAt}ms: ${upsertPath}`, 'green');
+    }
+
+    if (round.reloadFunctions) await initializeFunctions();
+    if (round.regenerateTypeMap) await regenerateTypeMap();
   };
 
   const handleAdd = async (filePath: string) => {
@@ -486,20 +410,19 @@ export const setupWatchers = () => {
           if (clientInputTypes) {
             // Inject server template with pre-filled clientInput from client
             await injectServerTemplateWithClientInput(filePath, clientInputTypes);
-            // Schedule type regeneration in the background; the client file
-            // update + sync upserts below don't depend on the artifact.
-            typeMap.request();
             // Update client file to use imported types + add serverOutput.
             // If the rewrite fails (returns false) skip upserts — the client
             // still has the old type shape and registering it now would give
             // the server a mis-matched handler contract.
             const clientRewritten = await updateClientFileForPairedServer(clientPath);
-            if (!clientRewritten) {
+            if (clientRewritten) {
+              queueRouteUpsert(normalizedPath);
+              queueRouteUpsert(normalizeFsPath(clientPath));
+            } else {
               console.log(`[HotReload] Paired client rewrite failed, skipping upsert for: ${clientPath}`, 'yellow');
-              return;
+              pending.regenerateTypeMap = true;
+              scheduleRound();
             }
-            await upsertSyncFromFile(filePath);
-            await upsertSyncFromFile(clientPath);
             return;
           }
         }
@@ -516,23 +439,8 @@ export const setupWatchers = () => {
 
     //? Only route files take the route path; a new helper or test under a
     //? marker falls through to `handleChange` as an ordinary dependency.
-    const isRoute = isRouteFile(normalizedPath);
-
-    if (isRoute && normalizedPath.includes(segments.apiMarkerNoLead)) {
-      pending.apiDeletes.delete(normalizedPath);
-      pending.apiUpserts.add(normalizedPath);
-      scheduleReload('api', async () => {
-        await processPendingApiChanges({ regenerateTypeMap: true });
-      });
-      return;
-    }
-
-    if (isRoute && normalizedPath.includes(segments.syncMarkerNoLead)) {
-      pending.syncDeletes.delete(normalizedPath);
-      pending.syncUpserts.add(normalizedPath);
-      scheduleReload('sync', async () => {
-        await processPendingSyncChanges({ regenerateTypeMap: true });
-      });
+    if (isRouteFile(normalizedPath)) {
+      queueRouteUpsert(normalizedPath);
       return;
     }
 
@@ -566,7 +474,7 @@ export const setupWatchers = () => {
       }
     }
 
-    if (isGeneratedPath(normalizedPath)) {
+    if (isGeneratedPath(normalizedPath) || isTestPath(normalizedPath)) {
       return;
     }
 
@@ -577,66 +485,34 @@ export const setupWatchers = () => {
       return;
     }
 
-    if (isRouteDependencyFile(normalizedPath)) {
-      //? A restarting server regenerates on boot; generating here as well would
-      //? only hold up the restart.
-      if (enqueueAffectedRoutesFromDependency(normalizedPath)) return;
-      scheduleReload('typemap', () => {
-        console.log(`[HotReload] Route dependency changed, scheduling type map regeneration`, 'blue');
-        typeMap.request();
-      });
-      return;
-    }
-
-    if (isTypeMapRelevantFile(normalizedPath)) {
-      scheduleReload('typemap', () => {
-        console.log(`[HotReload] Route dependency changed, scheduling type map regeneration`, 'blue');
-        typeMap.request();
-      });
-    }
-
-    if (normalizedPath.includes(segments.apiMarkerNoLead)) {
-      scheduleReload('typemap', () => {
-        console.log(`[HotReload] API changed, scheduling type map regeneration`, 'blue');
-        typeMap.request();
-      });
-      pending.apiDeletes.delete(normalizedPath);
-      pending.apiUpserts.add(normalizedPath);
-      scheduleReload('api', async () => {
-        await processPendingApiChanges();
-      });
-    } else if (normalizedPath.includes(segments.syncMarkerNoLead)) {
-      scheduleReload('typemap', () => {
-        console.log(`[HotReload] Sync changed, scheduling type map regeneration`, 'blue');
-        typeMap.request();
-      });
-      pending.syncDeletes.delete(normalizedPath);
-      pending.syncUpserts.add(normalizedPath);
-      scheduleReload('sync', async () => {
-        await processPendingSyncChanges();
-      });
+    if (isRouteFile(normalizedPath)) {
+      queueRouteUpsert(normalizedPath);
+    } else if (isTypeScriptFile(normalizedPath)) {
+      queueDependencyChange(normalizedPath);
     }
   };
 
   const handleFunctionChange = (changedPath: string) => {
     const normalizedPath = normalizeFsPath(changedPath);
     invalidateGraphForFile(normalizedPath);
+    if (isTestPath(normalizedPath)) return;
 
-    if (isSharedDependencyFile(normalizedPath) && enqueueAffectedRoutesFromDependency(normalizedPath)) {
-      return; //? the restarted server loads functions and types fresh
+    pending.reloadFunctions = true;
+    if (isTypeScriptFile(normalizedPath)) {
+      queueDependencyChange(normalizedPath);
+    } else {
+      //? For example a `.json` a server function imports: the import graph only
+      //? covers scripts, so regenerate rather than guess.
+      pending.regenerateTypeMap = true;
+      scheduleRound();
     }
-
-    scheduleReload('functions', async () => {
-      typeMap.request();
-      await initializeFunctions();
-    });
   };
 
   const handleDelete = (filePath: string) => {
     const normalizedPath = normalizeFsPath(filePath);
     invalidateGraphForFile(normalizedPath);
 
-    if (isGeneratedPath(normalizedPath)) {
+    if (isGeneratedPath(normalizedPath) || isTestPath(normalizedPath)) {
       return;
     }
 
@@ -647,46 +523,17 @@ export const setupWatchers = () => {
       return;
     }
 
-    if (isRouteDependencyFile(normalizedPath)) {
-      if (enqueueAffectedRoutesFromDependency(normalizedPath)) return;
-      scheduleReload('typemap', () => {
-        console.log(`[HotReload] Route dependency deleted, scheduling type map regeneration`, 'blue');
-        typeMap.request();
-      });
-      return;
-    }
-
-    if (isTypeMapRelevantFile(normalizedPath)) {
-      scheduleReload('typemap', () => {
-        console.log(`[HotReload] Route dependency deleted, scheduling type map regeneration`, 'blue');
-        typeMap.request();
-      });
-    }
-
-    if (normalizedPath.includes(segments.apiMarkerNoLead)) {
-      scheduleReload('typemap', () => {
-        console.log(`[HotReload] API deleted, scheduling type map regeneration`, 'blue');
-        typeMap.request();
-      });
-      pending.apiUpserts.delete(normalizedPath);
-      pending.apiDeletes.add(normalizedPath);
-      scheduleReload('api', async () => {
-        await processPendingApiChanges();
-      });
-    } else if (normalizedPath.includes(segments.syncMarkerNoLead)) {
-      scheduleReload('typemap', () => {
-        console.log(`[HotReload] Sync deleted, scheduling type map regeneration`, 'blue');
-        typeMap.request();
-      });
-      pending.syncUpserts.delete(normalizedPath);
-      pending.syncDeletes.add(normalizedPath);
+    if (isRouteFile(normalizedPath)) {
+      pending.routeUpserts.delete(normalizedPath);
+      pending.routeDeletes.add(normalizedPath);
       // Special handling for sync server file deletion when client exists
       if (isSyncServerFile(normalizedPath)) {
         pending.deletedSyncServers.add(normalizedPath);
       }
-      scheduleReload('sync', async () => {
-        await processPendingSyncChanges();
-      });
+      pending.regenerateTypeMap = true;
+      scheduleRound();
+    } else if (isTypeScriptFile(normalizedPath)) {
+      queueDependencyChange(normalizedPath);
     }
   };
 
@@ -705,9 +552,10 @@ export const setupWatchers = () => {
   //? the in-memory devApis/devSyncs maps (already populated by
   //? initializeAll() before setupWatchers runs); the on-disk type-map is
   //? purely for IDE IntelliSense + Zod schema files. Deferring drops boot
-  //? time ~6-8s on a 54-API project.
+  //? time ~6-8s on a 54-API project. It reads the Program `initializeAll()`
+  //? built for the routes' input types.
   setImmediate(() => {
-    void (async () => {
+    void runExclusively(async () => {
       //? A scaffolded project whose consumer hasn't run `prisma generate` yet
       //? has a schema on disk but no generated `@prisma/client`. The type-map
       //? generator then throws on unresolved model identifiers (e.g. `User`).
@@ -719,11 +567,19 @@ export const setupWatchers = () => {
         if (generateErr || exitCode !== 0) {
           console.log(`[HotReload] prisma generate failed${generateErr ? `: ${String(generateErr)}` : ` (exit code ${String(exitCode)})`} — run \`npm run prisma:generate\` manually and restart`, 'red');
         } else {
+          //? The client's types are new, and routes use them.
+          invalidateProgramCache();
           console.log(`[HotReload] prisma generate complete`, 'green');
         }
       }
 
-      const [err] = await tryCatch(() => { generateTypeMapFile({ quiet: true }); });
+      //? Booting takes seconds and the watchers were not there yet, so a save
+      //? in that time has no event of its own. Without this check its types
+      //? would stay old until some later save.
+      const programStartedAt = getServerProgramStartedAt();
+      const reuseProgram = programStartedAt !== null && !hasSourceChangedSince(programStartedAt);
+
+      const [err] = await tryCatch(() => { generateTypeMapFile({ quiet: true, reuseProgram }); });
       if (err) {
         //? Gate the hint on the actual failure CLASS, not the client-dir probe: an
         //? "unresolved type identifiers" error is almost always an un-generated
@@ -737,6 +593,6 @@ export const setupWatchers = () => {
       } else {
         console.log(`[HotReload] type map ready in background`, 'green');
       }
-    })();
+    });
   });
 };

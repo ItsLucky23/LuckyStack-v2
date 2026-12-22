@@ -15,6 +15,15 @@ import { memoizeChecker } from './checkerMemo';
 let api: API | null = null;
 let serverSnapshot: Snapshot | null = null;
 let serverProject: Project | null = null;
+let serverProgramStartedAt: number | null = null;
+
+//? Caches whose entries were read from the server Program. They are cleared
+//? with it, so an entry can never describe source the Program no longer has.
+const programDerivedCaches = new Set<{ clear: () => void }>();
+
+export const clearWithProgram = (cache: { clear: () => void }): void => {
+  programDerivedCaches.add(cache);
+};
 
 const getTsApi = (): API => {
   api ??= new API({ cwd: ROOT_DIR });
@@ -38,8 +47,9 @@ export const openTsconfigProject = (tsconfigPath: string): TsconfigProject => {
 };
 
 //? The server Program: every file `tsconfig.server.json` includes, plus the
-//? checker over it. Cached until `invalidateProgramCache()` — the generator and
-//? the hot-reload loader invalidate it whenever source files may have changed.
+//? checker over it. Cached until `invalidateProgramCache()`, which whoever knows
+//? that source files may have changed calls: a hot-reload round once at its
+//? start, a standalone loader or generator call every time.
 //? Its checker memoizes the repeated queries (see checkerMemo); the memo is
 //? created here, with the Program, so invalidating drops both together.
 export const getServerProgram = (): Project => {
@@ -48,7 +58,9 @@ export const getServerProgram = (): Project => {
   const tsconfigPath = path.join(ROOT_DIR, 'tsconfig.server.json');
   if (!fs.existsSync(tsconfigPath)) throw new Error('[TypeProgram] tsconfig.server.json not found');
 
+  const startedAt = Date.now();
   const { project, snapshot } = openTsconfigProject(tsconfigPath);
+  serverProgramStartedAt = startedAt;
   const checker = memoizeChecker(project.checker);
   serverSnapshot = snapshot;
   serverProject = new Proxy(project, {
@@ -57,10 +69,15 @@ export const getServerProgram = (): Project => {
   return serverProject;
 };
 
+/** When the current server Program started reading files; null when there is none. */
+export const getServerProgramStartedAt = (): number | null => serverProgramStartedAt;
+
 export const invalidateProgramCache = (): void => {
   serverSnapshot?.dispose();
   serverSnapshot = null;
   serverProject = null;
+  serverProgramStartedAt = null;
+  for (const cache of programDerivedCaches) cache.clear();
 };
 
 //? Stops the compiler process. Safe to call when none is running; the next

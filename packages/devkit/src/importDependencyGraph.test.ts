@@ -9,6 +9,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'ls-dep-graph-'));
 const SRC = path.join(ROOT, 'app');
+fs.mkdirSync(path.join(ROOT, 'node_modules/react'), { recursive: true });
 
 vi.mock('@luckystack/core', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@luckystack/core')>();
@@ -17,11 +18,13 @@ vi.mock('@luckystack/core', async (importOriginal) => {
     ROOT_DIR: ROOT,
     getSrcDir: () => SRC,
     getSharedDir: () => path.join(ROOT, 'shared'),
-    getServerFunctionDirs: () => [],
+    getServerFunctionDirs: () => [path.join(ROOT, 'functions')],
+    getGeneratedSocketTypesPath: () => path.join(SRC, '_sockets/apiTypes.generated.ts'),
+    getGeneratedApiSchemasPath: () => path.join(SRC, '_sockets/apiInputSchemas.generated.ts'),
   };
 });
 
-const { findDependentRouteFiles, invalidateGraphForFile } = await import('./importDependencyGraph');
+const { extractImportSpecifiers, findAffectedTargets, invalidateGraphForFile } = await import('./importDependencyGraph');
 const { registerRoutingRules } = await import('./routingRules');
 
 afterAll(() => {
@@ -40,7 +43,12 @@ const writeFile = (relative: string, content: string): string => {
   return path.resolve(file).replaceAll('\\', '/');
 };
 
-describe('findDependentRouteFiles', () => {
+const writeOutsideSrc = (relative: string, content: string): string => writeFile(path.join('..', relative), content);
+
+const routesOf = (...changed: string[]): string[] => [...findAffectedTargets(changed).routes].toSorted();
+const affectsTypeMap = (...changed: string[]): boolean => findAffectedTargets(changed).typeMapAffected;
+
+describe('affected routes', () => {
   it('honours a custom srcDir and API marker, and walks through private helpers', () => {
     registerRoutingRules({ apiMarker: '_routes' });
     const helper = writeFile('chat/helpers.ts', 'export const x = 1;\n');
@@ -48,13 +56,139 @@ describe('findDependentRouteFiles', () => {
     writeFile('chat/_routes/_lib/wrap.ts', "import { x } from 'app/chat/helpers';\nexport const wrap = () => x;\n");
     const viaLib = writeFile('chat/_routes/list_v1.ts', "import { wrap } from './_lib/wrap';\nexport const main = wrap;\n");
 
-    expect([...findDependentRouteFiles(helper)].toSorted()).toEqual([direct, viaLib].toSorted());
+    expect(routesOf(helper)).toEqual([direct, viaLib].toSorted());
   });
 
   it('still finds sync routes with the default markers', () => {
     const helper = writeFile('feed/format.ts', 'export const f = (s: string) => s;\n');
     const sync = writeFile('feed/_sync/push_server_v1.ts', "import { f } from '@/feed/format';\nexport const main = f;\n");
 
-    expect([...findDependentRouteFiles(helper)]).toEqual([sync]);
+    expect(routesOf(helper)).toEqual([sync]);
+  });
+
+  it('answers for a whole burst at once', () => {
+    const first = writeFile('burst/first.ts', 'export const a = 1;\n');
+    const second = writeFile('burst/second.ts', 'export const b = 2;\n');
+    const one = writeFile('burst/_api/one_v1.ts', "import { a } from '../first';\nexport const main = () => a;\n");
+    const two = writeFile('burst/_api/two_v1.ts', "import { b } from '../second';\nexport const main = () => b;\n");
+
+    expect(routesOf(first, second)).toEqual([one, two]);
+  });
+
+  it('does not link files to routes through the generated type map', () => {
+    const unrelated = writeFile('map/unrelated.ts', 'export interface Row { id: string }\n');
+    writeFile('_sockets/apiTypes.generated.ts', "import type { Row } from '../map/unrelated';\nexport type Functions = Row;\n");
+    writeFile('map/_api/get_v1.ts', "import type { Functions } from '../../_sockets/apiTypes.generated';\nexport const main = (f: Functions) => f;\n");
+
+    expect(routesOf(unrelated)).toEqual([]);
+    expect(affectsTypeMap(unrelated)).toBe(false);
+  });
+
+  it('follows imports through files outside the watched dirs', () => {
+    const model = writeFile('bridge/model.ts', 'export interface Model { id: string }\n');
+    writeOutsideSrc('server/bridge.ts', "export type { Model } from '../app/bridge/model';\n");
+    const route = writeFile('bridge/_api/use_v1.ts', "import type { Model } from 'server/bridge.js';\nexport const main = (m: Model) => m;\n");
+
+    expect(routesOf(model)).toEqual([route]);
+  });
+});
+
+describe('whether the type map is affected', () => {
+  it('not by a file only UI imports', () => {
+    const text = writeFile('ui/text.ts', "export const text = 'a';\n");
+    writeFile('ui/Panel.tsx', "import { useState } from 'react';\nimport { text } from './text';\nexport const Panel = () => useState(text);\n");
+    writeFile('ui/text.test.ts', "import { text } from './text';\nconsole.log(text);\n");
+
+    expect(affectsTypeMap(text)).toBe(false);
+  });
+
+  it('by a dependency of a server function', () => {
+    const label = writeFile('fn/label.ts', "export const label = 'a';\n");
+    writeOutsideSrc('functions/greet.ts', "import { label } from '../app/fn/label';\nexport const greet = () => label;\n");
+
+    expect(affectsTypeMap(label)).toBe(true);
+  });
+
+  it.each([
+    ['a declaration file', 'types/env.d.ts', 'declare const VERSION: string;\n'],
+    ['a declare global block', 'types/global.ts', 'export {};\ndeclare global { var flag: boolean }\n'],
+    ['a module augmentation', 'types/augment.ts', "import 'react';\ndeclare module 'react' { interface Extra { x: 1 } }\n"],
+    ['a script without imports or exports', 'types/script.ts', 'interface Everywhere { id: string }\n'],
+    ['config.ts', 'config.ts', 'export default {};\n'],
+  ])('by %s, which nothing imports', (_label, relative, content) => {
+    expect(affectsTypeMap(writeFile(relative, content))).toBe(true);
+  });
+
+  it('by a dependency of a declaration file', () => {
+    const model = writeFile('ambient/model.ts', 'export interface Model { id: string }\n');
+    writeFile('ambient/global.d.ts', "import type { Model } from './model';\ndeclare global { interface Session extends Model {} }\n");
+
+    expect(affectsTypeMap(model)).toBe(true);
+  });
+
+  it('by a deleted file, whose old content is unknown', () => {
+    const file = writeFile('ui/deleted.ts', 'export const x = 1;\n');
+    fs.rmSync(file);
+    invalidateGraphForFile(file);
+
+    expect(affectsTypeMap(file)).toBe(true);
+  });
+
+  it('by every file while a route has an import nobody can resolve', () => {
+    const panel = writeFile('alias/Panel.tsx', 'export const Panel = () => null;\n');
+    const route = writeFile('alias/_api/get_v1.ts', "import { x } from '~lib/x';\nexport const main = () => x;\n");
+    expect(affectsTypeMap(panel)).toBe(true);
+
+    fs.rmSync(route);
+    invalidateGraphForFile(route);
+    expect(affectsTypeMap(panel)).toBe(false);
+  });
+});
+
+describe('extractImportSpecifiers', () => {
+  it.each([
+    ["import value from './a';"],
+    ["import { x } from './a';"],
+    ["import {\n  x, // from './b'\n  type Y,\n} from './a';"],
+    ["import * as ns from './a';"],
+    ["import\n  * as ns from './a';"],
+    ["import type { X } from './a';"],
+    ["import'./a';"],
+    ["import{x}from'./a';"],
+    ["export { x } from './a';"],
+    ["export * from './a';"],
+    ["export\n* from './a';"],
+    ["export * as ns from './a';"],
+    ["export type { X } from './a';"],
+    ["import x = require('./a');"],
+    ["const x = await import('./a');"],
+    ["const x = await import(\n  /* @vite-ignore */\n  './a'\n);"],
+    ['const x = await import(`./a`);'],
+    ["type X = typeof import('./a').x;"],
+    ["import data from './a' with { type: 'json' };"],
+    ["/* note */ export const u = 'https://x.y'; import x from './a';"],
+  ])('finds the module in %j', (source) => {
+    expect(extractImportSpecifiers(source)).toContain('./a');
+  });
+
+  it('skips prose in comments and computed imports', () => {
+    const source = [
+      "// the id comes from 'session'",
+      "/** reads it from 'cache'",
+      " * or from 'disk' */",
+      'const x = 1; // not from "here"',
+      '// taken from `there`',
+      'const y = await import(`./locales/${name}.ts`);',
+    ].join('\n');
+    expect(extractImportSpecifiers(source)).toEqual([]);
+  });
+
+  it('reads a large export-heavy file without rescanning it per export', () => {
+    //? The previous pattern needed seconds here, this one a few ms. The limit
+    //? leaves room for a busy machine.
+    const source = Array.from({ length: 20_000 }, (_, i) => `export const value${i} = ${i};`).join('\n');
+    const startedAt = performance.now();
+    extractImportSpecifiers(source);
+    expect(performance.now() - startedAt).toBeLessThan(1000);
   });
 });
