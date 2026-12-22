@@ -193,7 +193,8 @@ const main = async () => {
   });
   if (!cleaned.ok) {
     printResult(cleaned);
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   process.stdout.write(
@@ -229,12 +230,14 @@ const main = async () => {
     const failed = packResults.filter((r) => !r.ok);
     if (failed.length > 0) {
       process.stdout.write(`\n${COLORS.red}${COLORS.bold}pack --dry-run failed for ${String(failed.length)} package(s)${COLORS.reset}\n`);
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
   }
 
   printSummary(allResults, Date.now() - startedAt);
-  process.exit(allResults.some((r) => !r.ok) ? 1 : 0);
+  //? Not process.exit(): that drops output a pipe (CI) has not read yet.
+  process.exitCode = allResults.some((r) => !r.ok) ? 1 : 0;
 };
 
 main().catch((err) => {

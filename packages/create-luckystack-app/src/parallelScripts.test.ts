@@ -2,7 +2,7 @@
 //? `withThreads.mjs`, `runParallel.mjs`) and the `build`/`verify` scripts that
 //? use them, in the framework repo and in the template.
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -120,6 +120,22 @@ describe('runParallel.mjs', () => {
     expect(result.status).toBe(1);
     expect(result.stdout).toContain('share=3');
     expect(result.stdout).toContain('1 failed');
+  });
+
+  it('writes the whole log to a pipe that is read slowly, also when a task fails', async () => {
+    const child = spawn(process.execPath, [
+      path.join(REPO_ROOT, 'scripts', 'runParallel.mjs'),
+      `node -e "console.log('x'.repeat(2000000)); console.log('END-' + 'OF-TASK'); process.exitCode = 1"`,
+    ], { cwd: REPO_ROOT, stdio: ['ignore', 'pipe', 'inherit'] });
+    const closed = new Promise<number | null>((resolve) => { child.on('close', resolve); });
+    //? A CI log reader that lags: nothing is read until the task has long finished.
+    await new Promise((resolve) => { setTimeout(resolve, 1500); });
+    let output = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => { output += chunk; });
+    expect(await closed).toBe(1);
+    expect(output).toContain('END-OF-TASK');
+    expect(output).toContain('1 failed');
   });
 
   it('exits 0 when every task succeeds and 2 without tasks', () => {
