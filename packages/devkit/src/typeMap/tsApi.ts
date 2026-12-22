@@ -16,6 +16,7 @@ let api: API | null = null;
 let serverSnapshot: Snapshot | null = null;
 let serverProject: Project | null = null;
 let serverProgramStartedAt: number | null = null;
+let serverProgramFiles: ReadonlySet<string> | null = null;
 
 //? Caches whose entries were read from the server Program. They are cleared
 //? with it, so an entry can never describe source the Program no longer has.
@@ -61,6 +62,7 @@ export const getServerProgram = (): Project => {
   const startedAt = Date.now();
   const { project, snapshot } = openTsconfigProject(tsconfigPath);
   serverProgramStartedAt = startedAt;
+  serverProgramFiles = new Set(project.program.getSourceFileNames().filter((file) => !file.includes('/node_modules/')));
   const checker = memoizeChecker(project.checker);
   serverSnapshot = snapshot;
   serverProject = new Proxy(project, {
@@ -72,20 +74,33 @@ export const getServerProgram = (): Project => {
 /** When the current server Program started reading files; null when there is none. */
 export const getServerProgramStartedAt = (): number | null => serverProgramStartedAt;
 
+/**
+ * The project files the last server Program read, without installed packages.
+ * Outlives that Program; null until the first one is built.
+ */
+export const getServerProgramFiles = (): ReadonlySet<string> | null => serverProgramFiles;
+
+//? State is reset before the compiler is told: if its process has crashed, the
+//? call throws, and the next caller must not get the dead Program back.
 export const invalidateProgramCache = (): void => {
-  serverSnapshot?.dispose();
+  const snapshot = serverSnapshot;
   serverSnapshot = null;
   serverProject = null;
   serverProgramStartedAt = null;
   for (const cache of programDerivedCaches) cache.clear();
+  snapshot?.dispose();
 };
 
 //? Stops the compiler process. Safe to call when none is running; the next
 //? parse or Program request simply starts a new one.
 export const disposeTsApi = (): void => {
-  invalidateProgramCache();
-  api?.close();
+  const running = api;
   api = null;
+  try {
+    invalidateProgramCache();
+  } finally {
+    running?.close();
+  }
 };
 
 //? Syntax-only parse; the script kind follows the file extension unless given.

@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A route that fails to reload, for example on an unsupported input type, no longer stops the reloads and type generation of the other files saved with it.
 - The import scan of a file with many exports no longer takes seconds: its duration grew with the square of the file size.
 - Hot reload follows imports through files outside `src/` and `shared/`, such as `server/`, so a route that reaches a changed file that way is reloaded too.
 - The compiler process stops after every save, also when no types were generated or generation failed. Before, it could stay in memory until the next save.

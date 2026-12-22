@@ -24,8 +24,11 @@ vi.mock('@luckystack/core', async (importOriginal) => {
   };
 });
 
-const { extractImportSpecifiers, findAffectedTargets, invalidateGraphForFile } = await import('./importDependencyGraph');
+vi.mock('./typeMap/tsApi', () => ({ getServerProgramFiles: vi.fn(() => null) }));
+
+const { extractImportSpecifiers, findAffectedTargets, hasSourceChangedSince, invalidateGraphForFile } = await import('./importDependencyGraph');
 const { registerRoutingRules } = await import('./routingRules');
+const { getServerProgramFiles } = await import('./typeMap/tsApi');
 
 afterAll(() => {
   fs.rmSync(ROOT, { recursive: true, force: true });
@@ -126,6 +129,18 @@ describe('whether the type map is affected', () => {
     expect(affectsTypeMap(model)).toBe(true);
   });
 
+  it('by a dependency of an ambient .tsx file only when the server Program reads that file', () => {
+    const model = writeFile('entry/model.ts', 'export interface Model { id: string }\n');
+    const entry = writeFile('entry/app_server.tsx', "import type { Model } from './model';\ndeclare global { interface Current extends Model {} }\n");
+
+    vi.mocked(getServerProgramFiles).mockReturnValue(null);
+    expect(affectsTypeMap(model)).toBe(true);
+    vi.mocked(getServerProgramFiles).mockReturnValue(new Set([entry.replaceAll('\\', '/')]));
+    expect(affectsTypeMap(model)).toBe(true);
+    vi.mocked(getServerProgramFiles).mockReturnValue(new Set());
+    expect(affectsTypeMap(model)).toBe(false);
+  });
+
   it('by a deleted file, whose old content is unknown', () => {
     const file = writeFile('ui/deleted.ts', 'export const x = 1;\n');
     fs.rmSync(file);
@@ -142,6 +157,25 @@ describe('whether the type map is affected', () => {
     fs.rmSync(route);
     invalidateGraphForFile(route);
     expect(affectsTypeMap(panel)).toBe(false);
+  });
+});
+
+describe('hasSourceChangedSince', () => {
+  it('sees a new script, and a changed or deleted file the Program read outside the watched dirs', () => {
+    const outside = writeOutsideSrc('server/limits.ts', 'export const limit = 1;\n');
+    const future = Date.now() + 60_000;
+    expect(hasSourceChangedSince(future, [outside])).toBe(false);
+
+    fs.utimesSync(outside, new Date(future), new Date(future));
+    expect(hasSourceChangedSince(future, [outside])).toBe(true);
+    fs.rmSync(outside);
+    expect(hasSourceChangedSince(future, [outside])).toBe(true);
+
+    expect(hasSourceChangedSince(future, [])).toBe(false);
+    const added = writeFile('late/new.ts', 'export {};\n');
+    fs.utimesSync(added, new Date(future), new Date(future));
+    expect(hasSourceChangedSince(future, [])).toBe(true);
+    fs.rmSync(added);
   });
 });
 
@@ -165,6 +199,8 @@ describe('extractImportSpecifiers', () => {
     ["const x = await import(\n  /* @vite-ignore */\n  './a'\n);"],
     ['const x = await import(`./a`);'],
     ["type X = typeof import('./a').x;"],
+    ["type X = import /* model */ ('./a').X;"],
+    ["const x = require // note\n  ('./a');"],
     ["import data from './a' with { type: 'json' };"],
     ["/* note */ export const u = 'https://x.y'; import x from './a';"],
   ])('finds the module in %j', (source) => {

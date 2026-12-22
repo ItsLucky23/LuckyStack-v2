@@ -15,6 +15,7 @@ import {
 import { getOrInit } from './internal/mapUtils';
 import { isRouteSurfaceFile } from './routeNamingValidation';
 import { apiMarkerSegment, syncMarkerSegment } from './routingRules';
+import { getServerProgramFiles } from './typeMap/tsApi';
 
 const SUPPORTED_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts'];
 const DECLARATION_FILE = /\.d\.[cm]?ts$/;
@@ -56,7 +57,13 @@ const collectScriptFiles = (dir: string, output: Set<string>, visited = new Set<
   if (visited.has(realDir)) return;
   visited.add(realDir);
 
-  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  //? A branch switch can remove the directory after the check above.
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
   for (const entry of entries) {
     // Skip node_modules to avoid crawling installed packages.
     if (entry.name === 'node_modules') continue;
@@ -94,7 +101,8 @@ interface ScannedSource {
 //?   - Nothing in it spans from the keyword to a far-away quote. A pattern
 //?     that did (`import … from`) rescanned the rest of the file for every
 //?     `export`, which took seconds on a large file.
-const IMPORT_SPECIFIER = /\b(?:from|import|(import|require)\s*\()(?:\s|\/\/[^\n]*\n|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/)*(?:'([^'\n]+)'|"([^"\n]+)"|`([^`\n]+)`)/g;
+const GAP = String.raw`(?:\s|//[^\n]*\n|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*`;
+const IMPORT_SPECIFIER = new RegExp(String.raw`\b(?:from|import|(import|require)${GAP}\()${GAP}(?:'([^'\n]+)'|"([^"\n]+)"|\x60([^\x60\n]+)\x60)`, 'g');
 
 //? Prose such as `// the id comes from "session"` reads like an import of an
 //? unknown module. Left in, it would make its file look unresolvable and turn
@@ -234,14 +242,19 @@ export const isTestPath = (filePath: string): boolean =>
 const isServerFunctionFile = (filePath: string): boolean =>
   getServerFunctionDirs().some((dir) => isInside(filePath, dir)) && !isTestPath(filePath);
 
+//? Ambient types only reach routes from files the server Program reads. The
+//? app entry often holds a `declare global` and imports the whole UI, so
+//? without this check every component edit would count. Only a `.tsx` file is
+//? checked: for the rest a needless generation is rare.
+const reachesServerProgram = (filePath: string): boolean =>
+  !/\.[jt]sx$/.test(filePath) || (getServerProgramFiles()?.has(filePath) ?? true);
+
 //? The generator reads routes and server functions, and ambient types reach
-//? both without an import. A `.tsx` file only counts when it is itself the
-//? changed file: the app entry often holds a `declare global` and imports the
-//? whole UI, which would make every component edit count.
+//? both without an import.
 const feedsTypeMap = (filePath: string): boolean =>
   isRouteFile(filePath)
   || isServerFunctionFile(filePath)
-  || (filePath.endsWith('.ts') && scanSource(filePath).isAmbient);
+  || (scanSource(filePath).isAmbient && reachesServerProgram(filePath));
 
 const collectProjectFiles = (): Set<string> => {
   const files = new Set<string>();
@@ -251,9 +264,14 @@ const collectProjectFiles = (): Set<string> => {
   return files;
 };
 
-/** Whether a script in the watched dirs was written at or after `timeMs`. */
-export const hasSourceChangedSince = (timeMs: number): boolean =>
-  [...collectProjectFiles()].some((file) => (fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0) >= timeMs);
+/**
+ * Whether one of `readFiles` changed or disappeared since `timeMs`, or a script
+ * in the watched dirs was written, which may be a new file.
+ */
+export const hasSourceChangedSince = (timeMs: number, readFiles: Iterable<string>): boolean =>
+  [...readFiles, ...collectProjectFiles()].some(
+    (file) => (fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Infinity) >= timeMs,
+  );
 
 //? Maps each file to the files that import it. Starts from the watched dirs and
 //? follows imports out of them, so a route that reaches a file only through

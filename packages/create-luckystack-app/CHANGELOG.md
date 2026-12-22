@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **`npm run generateArtifacts` uses about half the CPU time.** Both steps read route types through a TypeScript Program and each built its own; now they share one. The generated files are the same, apart from the formatting below.
+- **`npm run generateArtifacts` uses about half the CPU time.** Both steps read route types through a TypeScript Program and each built its own; now they share one. Only the first run in a clean checkout, without earlier generated types, builds it twice. The generated files are the same, apart from the formatting below.
 - **`src/_sockets/apiTypes.generated.ts` is no longer formatted with Prettier.** It is an ignored build output.
 
 ### Removed

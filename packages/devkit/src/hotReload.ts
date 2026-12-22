@@ -29,7 +29,7 @@ import {
 } from "./typeMapGenerator.js";
 import { findAffectedTargets, hasSourceChangedSince, invalidateGraphForFile, isTestPath } from "./importDependencyGraph";
 import { isPrismaClientMissing, runPrismaGenerate } from "./prismaClientCheck";
-import { disposeTsApi, getServerProgramStartedAt, invalidateProgramCache } from "./typeMap/tsApi";
+import { disposeTsApi, getServerProgramFiles, getServerProgramStartedAt, invalidateProgramCache } from "./typeMap/tsApi";
 import {
   tryCatch,
   getProjectConfig,
@@ -77,6 +77,15 @@ const createPendingRound = () => ({
   reloadFunctions: false,
   regenerateTypeMap: false,
 });
+
+//? A round holds the work of unrelated files, and their events do not come
+//? back. So a step that fails, such as a route with an unsupported input type,
+//? is reported and the steps after it still run.
+const attempt = async (step: string, work: () => Promise<void> | void): Promise<boolean> => {
+  const [err] = await tryCatch(async () => { await work(); });
+  if (err) console.log(`[HotReload] ${step} failed: ${String(err)}`, 'red');
+  return !err;
+};
 
 //? Inline the last generated `clientInput` into the client of each deleted
 //? sync server, before the type map is regenerated without that route.
@@ -268,15 +277,12 @@ export const setupWatchers = () => {
   //? otherwise leave it running until the next save.
   const runExclusively = async (work: () => Promise<void>): Promise<void> => {
     roundRunning = true;
-    try {
-      await work();
-    } finally {
-      disposeTsApi();
-      roundRunning = false;
-      if (roundRequested) {
-        roundRequested = false;
-        scheduleRound();
-      }
+    await attempt('save round', work);
+    await attempt('stopping the compiler', disposeTsApi);
+    roundRunning = false;
+    if (roundRequested) {
+      roundRequested = false;
+      scheduleRound();
     }
   };
 
@@ -341,10 +347,13 @@ export const setupWatchers = () => {
 
     //? First, also when the server is about to restart: the restarted server
     //? generates types without the deleted route, and then they are gone.
-    await migrateClientsOfDeletedSyncServers(round.deletedSyncServers);
+    await attempt('updating the clients of deleted sync servers', () => migrateClientsOfDeletedSyncServers(round.deletedSyncServers));
 
     if (round.changedDependencies.size > 0) {
-      const { routes, typeMapAffected } = findAffectedTargets(round.changedDependencies);
+      const [lookupError, targets] = await tryCatch(() => findAffectedTargets(round.changedDependencies));
+      if (lookupError) console.log(`[HotReload] looking up the affected routes failed: ${String(lookupError)}`, 'red');
+      //? Unknown counts as affected, like every other undecidable case.
+      const { routes, typeMapAffected } = targets ?? { routes: new Set<string>(), typeMapAffected: true };
       const [first = '', ...others] = round.changedDependencies;
       //? A branch switch can touch hundreds of files; name one, count the rest.
       const changedSummary = others.length === 0 ? first : `${first} and ${others.length} more file(s)`;
@@ -357,7 +366,7 @@ export const setupWatchers = () => {
     //? Once per round, not per route: building the Program is by far the most
     //? expensive step and nothing below changes a source file. A save that lands
     //? while this round runs gets its own round, and with it a new Program.
-    invalidateProgramCache();
+    await attempt('discarding the old types', invalidateProgramCache);
 
     for (const deletePath of round.routeDeletes) {
       const [label, remove] = isApiRoute(deletePath)
@@ -374,11 +383,11 @@ export const setupWatchers = () => {
         ? (['API', upsertApiFromFile] as const)
         : (['Sync', upsertSyncFromFile] as const);
       const startedAt = Date.now();
-      await upsert(upsertPath, { reuseProgram: true });
-      console.log(`[HotReload] ${label} reloaded in ${Date.now() - startedAt}ms: ${upsertPath}`, 'green');
+      const reloaded = await attempt(`${label} reload of ${upsertPath}`, () => upsert(upsertPath, { reuseProgram: true }));
+      if (reloaded) console.log(`[HotReload] ${label} reloaded in ${Date.now() - startedAt}ms: ${upsertPath}`, 'green');
     }
 
-    if (round.reloadFunctions) await initializeFunctions();
+    if (round.reloadFunctions) await attempt('reloading server functions', initializeFunctions);
     if (round.regenerateTypeMap) await regenerateTypeMap();
   };
 
@@ -576,10 +585,11 @@ export const setupWatchers = () => {
       //? Booting takes seconds and the watchers were not there yet, so a save
       //? in that time has no event of its own. Without this check its types
       //? would stay old until some later save.
-      const programStartedAt = getServerProgramStartedAt();
-      const reuseProgram = programStartedAt !== null && !hasSourceChangedSince(programStartedAt);
-
-      const [err] = await tryCatch(() => { generateTypeMapFile({ quiet: true, reuseProgram }); });
+      const [err] = await tryCatch(() => {
+        const startedAt = getServerProgramStartedAt();
+        const reuseProgram = startedAt !== null && !hasSourceChangedSince(startedAt, getServerProgramFiles() ?? []);
+        generateTypeMapFile({ quiet: true, reuseProgram });
+      });
       if (err) {
         //? Gate the hint on the actual failure CLASS, not the client-dir probe: an
         //? "unresolved type identifiers" error is almost always an un-generated

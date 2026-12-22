@@ -262,6 +262,22 @@ describe('when the type map is regenerated', () => {
   });
 });
 
+describe('one failing step', () => {
+  it('does not drop the rest of the round', async () => {
+    const badRoute = writeFile('items/_api/bad_v1.ts', 'export const main = () => 1;\n');
+    const goodRoute = writeFile('items/_sync/good_server_v1.ts', 'export const main = () => 1;\n');
+    vi.mocked(loader.upsertApiFromFile).mockRejectedValueOnce(new Error('unsupported input type'));
+
+    srcEvents().change?.(badRoute);
+    srcEvents().change?.(goodRoute);
+    await settle();
+
+    expect(loader.upsertSyncFromFile).toHaveBeenCalledTimes(1);
+    expect(generateTypeMapFile).toHaveBeenCalledTimes(1);
+    expect(logged()).toContain('unsupported input type');
+  });
+});
+
 describe('blocking work is visible', () => {
   it('logs how long type-map regeneration took', async () => {
     const route = writeFile('chat/_api/send_v1.ts', 'export const main = () => ({});\n');
