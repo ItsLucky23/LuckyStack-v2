@@ -66,4 +66,6 @@ process.stdout.write(
     ? paint('32', `${String(results.length)}/${String(results.length)} succeeded`)
     : paint('31', `${String(failed.length)} failed: ${failed.map((result) => result.command).join(', ')}`)}\n`,
 );
-process.exit(failed.length === 0 ? 0 : 1);
+//? Not process.exit(): that drops whatever a pipe (CI) has not read yet, which is
+//? the end of the log with the name of the failed test.
+process.exitCode = failed.length === 0 ? 0 : 1;
