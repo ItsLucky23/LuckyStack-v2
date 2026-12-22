@@ -5,6 +5,25 @@ All notable changes to `@luckystack/devkit` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `generateTypeMapFile()` accepts `reuseProgram` and `keepProgram`, and `upsertApiFromFile()`, `removeApiFromFile()` and their sync counterparts accept `reuseProgram`. The defaults keep the old behaviour: every call reads the files as they are on disk and `generateTypeMapFile()` stops the compiler process.
+
+### Changed
+
+- **A save builds the TypeScript Program once.** Before, the dev server built it again for every route that was reloaded and once more for the type map. Saving a file that 20 routes import went from about 23 to about 2 CPU-seconds in a small project (Node plus compiler).
+- **Saving a file that no route or server function depends on no longer regenerates types**, for example a UI component; test files never do. When devkit cannot tell, it still regenerates (ADR 0093).
+- A burst of changed files looks up the affected routes once and asks for at most one dev-server restart.
+- Reading the method, rate limit, auth and docs of a route parses its file once instead of once per value.
+
+### Fixed
+
+- The import scan of a file with many exports no longer takes seconds: its duration grew with the square of the file size.
+- Hot reload follows imports through files outside `src/` and `shared/`, such as `server/`, so a route that reaches a changed file that way is reloaded too.
+- The compiler process stops after every save, also when no types were generated or generation failed. Before, it could stay in memory until the next save.
+
 ## [0.17.1] - 2026-11-23
 
 ### Changed
