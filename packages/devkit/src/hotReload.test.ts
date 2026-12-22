@@ -251,6 +251,11 @@ describe('when the type map is regenerated', () => {
     ['a test file in a function dir', () => { eventsOf('functions').change?.(path.join(ROOT, 'functions/db.test.ts')); }, false],
     ['a file the lookup calls relevant', () => { affects([], true); srcEvents().change?.(writeFile('chat/model.ts', 'export {};\n')); }, true],
     ['a new file, which can take over an import', () => { srcEvents().add?.(writeFile('chat/fresh.ts', 'export {};\n')); }, true],
+    ['a new empty page, once its template is written', () => {
+      const page = writeFile('fresh/page.tsx', '');
+      srcEvents().add?.(page);
+      setTimeout(() => { srcEvents().change?.(page); }, 100);
+    }, true],
     ['a new file in a function dir', () => { eventsOf('functions').add?.(path.join(ROOT, 'functions/fresh.ts')); }, true],
     ['a new test file', () => { srcEvents().add?.(writeFile('chat/fresh.test.ts', 'export {};\n')); }, false],
     ['an added route', () => { srcEvents().add?.(writeFile('chat/_api/fresh_v1.ts', 'export const main = () => ({});\n')); }, true],

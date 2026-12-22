@@ -395,6 +395,12 @@ export const setupWatchers = () => {
   const handleAdd = async (filePath: string) => {
     const normalizedPath = normalizeFsPath(filePath);
     invalidateGraphForFile(normalizedPath);
+    //? A new file can take over an import that resolved to another file
+    //? (`model.ts` next to `model/index.ts`) or to nothing until now. Noted
+    //? before template injection, whose follow-up event is an ordinary change.
+    if (isTypeScriptFile(normalizedPath) && !isGeneratedPath(normalizedPath) && !isTestPath(normalizedPath)) {
+      pending.regenerateTypeMap = true;
+    }
 
     const routeValidationMessage = getRouteFilenameValidationMessage(normalizedPath);
     if (routeValidationMessage) {
@@ -455,10 +461,10 @@ export const setupWatchers = () => {
     }
 
     // Handle normal file additions
-    await handleChange(filePath, { isNewFile: true });
+    await handleChange(filePath);
   };
 
-  const handleChange = async (filePath: string, { isNewFile = false } = {}) => {
+  const handleChange = async (filePath: string) => {
     const normalizedPath = normalizeFsPath(filePath);
     invalidateGraphForFile(normalizedPath);
 
@@ -496,9 +502,6 @@ export const setupWatchers = () => {
     if (isRouteFile(normalizedPath)) {
       queueRouteUpsert(normalizedPath);
     } else if (isTypeScriptFile(normalizedPath)) {
-      //? A new file can take over an import that resolved to another file
-      //? (`model.ts` next to `model/index.ts`) or to nothing until now.
-      if (isNewFile) pending.regenerateTypeMap = true;
       queueDependencyChange(normalizedPath);
     }
   };
