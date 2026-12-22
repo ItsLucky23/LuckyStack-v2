@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **A save builds the TypeScript Program once.** Before, the dev server built it again for every route that was reloaded and once more for the type map. Saving a file that 20 routes import went from about 23 to about 2 CPU-seconds in a small project (Node plus compiler).
-- **Saving a file that no route or server function depends on no longer regenerates types**, for example a UI component; test files never do. When devkit cannot tell, it still regenerates (ADR 0093).
+- **Saving a file that the server's TypeScript Program does not read no longer regenerates types**, for example a UI component; test files never do. Adding or deleting a file always regenerates (ADR 0093).
 - A burst of changed files looks up the affected routes once and asks for at most one dev-server restart.
 - Reading the method, rate limit, auth and docs of a route parses its file once instead of once per value.
 

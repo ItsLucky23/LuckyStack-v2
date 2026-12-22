@@ -9,7 +9,6 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'ls-dep-graph-'));
 const SRC = path.join(ROOT, 'app');
-fs.mkdirSync(path.join(ROOT, 'node_modules/react'), { recursive: true });
 
 vi.mock('@luckystack/core', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@luckystack/core')>();
@@ -36,6 +35,7 @@ afterAll(() => {
 
 afterEach(() => {
   registerRoutingRules({}); //? restore defaults
+  vi.mocked(getServerProgramFiles).mockReturnValue(new Set());
 });
 
 const writeFile = (relative: string, content: string): string => {
@@ -105,27 +105,11 @@ describe('whether the type map is affected', () => {
     expect(affectsTypeMap(text)).toBe(false);
   });
 
-  it('by a dependency of a server function', () => {
-    const label = writeFile('fn/label.ts', "export const label = 'a';\n");
-    writeOutsideSrc('functions/greet.ts', "import { label } from '../app/fn/label';\nexport const greet = () => label;\n");
-
-    expect(affectsTypeMap(label)).toBe(true);
-  });
-
-  it.each([
-    ['a declaration file', 'types/env.d.ts', 'declare const VERSION: string;\n'],
-    ['a declare global block', 'types/global.ts', 'export {};\ndeclare global { var flag: boolean }\n'],
-    ['a module augmentation', 'types/augment.ts', "import 'react';\ndeclare module 'react' { interface Extra { x: 1 } }\n"],
-    ['a script without imports or exports', 'types/script.ts', 'interface Everywhere { id: string }\n'],
-    ['config.ts', 'config.ts', 'export default {};\n'],
-  ])('by %s, which nothing imports', (_label, relative, content) => {
-    expect(affectsTypeMap(writeFile(relative, content))).toBe(true);
-  });
-
   it('by any file the server Program read, whatever path its types take to a route', () => {
+    //? `server/global.d.ts` is outside the watched dirs, and `app_server.tsx`
+    //? just lost its `declare global`: the import graph links neither.
     const model = writeFile('ambient/model.ts', 'export interface Model { id: string }\n');
     writeOutsideSrc('server/global.d.ts', "import type { Model } from '../app/ambient/model';\ndeclare global { interface Session extends Model {} }\n");
-    //? Its `declare global` was just removed: only the Program knows it had one.
     const entry = writeFile('ambient/app_server.tsx', 'export {};\n');
     expect(affectsTypeMap(model)).toBe(false);
     expect(affectsTypeMap(entry)).toBe(false);
@@ -133,31 +117,16 @@ describe('whether the type map is affected', () => {
     vi.mocked(getServerProgramFiles).mockReturnValue(new Set([model, entry]));
     expect(affectsTypeMap(model)).toBe(true);
     expect(affectsTypeMap(entry)).toBe(true);
-    vi.mocked(getServerProgramFiles).mockReturnValue(new Set());
   });
 
-  it('by a new file that a file of the Program was already importing', () => {
-    const declaration = writeFile('ambient/late.d.ts', "import type { Late } from './late-model';\ndeclare global { type Later = Late }\n");
-    vi.mocked(getServerProgramFiles).mockReturnValue(new Set([declaration]));
-    expect(affectsTypeMap(writeFile('ambient/late-model.ts', 'export interface Late { id: string }\n'))).toBe(true);
-    vi.mocked(getServerProgramFiles).mockReturnValue(new Set());
+  it('by an import written after the Program was built', () => {
+    const label = writeFile('fn/label.ts', "export const label = 'a';\n");
+    writeOutsideSrc('functions/greet.ts', "import { label } from '../app/fn/label';\nexport const greet = () => label;\n");
+
+    expect(affectsTypeMap(label)).toBe(true);
   });
 
-  it('by every file until a server Program was built', () => {
-    const panel = writeFile('ui/Early.tsx', 'export const Early = () => null;\n');
-    vi.mocked(getServerProgramFiles).mockReturnValue(null);
-    expect(affectsTypeMap(panel)).toBe(true);
-    vi.mocked(getServerProgramFiles).mockReturnValue(new Set());
-    expect(affectsTypeMap(panel)).toBe(false);
-  });
-
-  it('by a real import that looks like it is in a comment', () => {
-    const model = writeFile('prose/model.ts', 'export interface X { id: string }\n');
-    writeFile('prose/_api/get_v1.ts', "const x = ' // '; type X = import('../model').X;\nexport const main = (): X => ({ id: x });\n");
-    expect(affectsTypeMap(model)).toBe(true);
-  });
-
-  it('by a deleted file, whose old content is unknown', () => {
+  it('by a deleted file', () => {
     const file = writeFile('ui/deleted.ts', 'export const x = 1;\n');
     fs.rmSync(file);
     invalidateGraphForFile(file);
@@ -165,21 +134,10 @@ describe('whether the type map is affected', () => {
     expect(affectsTypeMap(file)).toBe(true);
   });
 
-  it('not by every file because of text in a route or test that only looks like an import', () => {
-    const panel = writeFile('text/Panel.tsx', 'export const Panel = () => null;\n');
-    writeFile('text/_api/get_v1.ts', "export const main = () => ['cut from', ')', `url from 'https://x.y/b.css'`, `import ')'`];\n");
-    writeFile('text/_api/get.test.ts', "import { x } from '~nowhere/x';\nconsole.log(x);\n");
-    expect(affectsTypeMap(panel)).toBe(false);
-  });
-
-  it('by every file while a route has an import nobody can resolve', () => {
-    const panel = writeFile('alias/Panel.tsx', 'export const Panel = () => null;\n');
-    const route = writeFile('alias/_api/get_v1.ts', "import { x } from '~lib/x';\nexport const main = () => x;\n");
+  it('by every file until a server Program was built', () => {
+    const panel = writeFile('ui/Early.tsx', 'export const Early = () => null;\n');
+    vi.mocked(getServerProgramFiles).mockReturnValue(null);
     expect(affectsTypeMap(panel)).toBe(true);
-
-    fs.rmSync(route);
-    invalidateGraphForFile(route);
-    expect(affectsTypeMap(panel)).toBe(false);
   });
 });
 
@@ -227,19 +185,18 @@ describe('extractImportSpecifiers', () => {
     ["import data from './a' with { type: 'json' };"],
     ["/* note */ export const u = 'https://x.y'; import x from './a';"],
   ])('finds the module in %j', (source) => {
-    expect(extractImportSpecifiers(source).specifiers).toContain('./a');
+    expect(extractImportSpecifiers(source)).toContain('./a');
   });
 
-  it('sets prose in comments apart and skips computed imports', () => {
-    const source = [
-      "// the id comes from 'session'",
-      "/** reads it from 'cache'",
-      " * or from 'disk' */",
-      'const x = 1; // not from "here"',
-      '// taken from `there`',
-      'const y = await import(`./locales/${name}.ts`);',
-    ].join('\n');
-    expect(extractImportSpecifiers(source)).toEqual({ specifiers: [], possibleProse: ['session', 'cache', 'disk', 'here'] });
+  it.each([
+    ["const x = ' // '; type X = import('./a').X;"],
+    ["// import x from './a';"],
+  ])('keeps a match that may be in a comment: %j', (source) => {
+    expect(extractImportSpecifiers(source)).toEqual(['./a']);
+  });
+
+  it('skips computed imports', () => {
+    expect(extractImportSpecifiers('const y = await import(`./locales/${name}.ts`);')).toEqual([]);
   });
 
   it('reads a large export-heavy file without rescanning it per export', () => {

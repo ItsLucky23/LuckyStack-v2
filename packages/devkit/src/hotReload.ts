@@ -216,6 +216,7 @@ const mountWatchers = (
   onAdd: (p: string) => void,
   onChange: (p: string) => void,
   onDelete: (p: string) => void,
+  onFunctionAdd: (p: string) => void,
   onFunctionChange: (p: string) => void,
 ) => {
   const devConfig = getProjectConfig().dev;
@@ -235,7 +236,7 @@ const mountWatchers = (
   // Watch every configured server-function directory (the multi-dir injection roots).
   for (const dir of pathsConfig.serverFunctionDirs) {
     watch(dir, { ignoreInitial: true })
-      .on('add', onFunctionChange)
+      .on('add', onFunctionAdd)
       .on('change', onFunctionChange)
       .on('unlink', onFunctionChange);
   }
@@ -247,7 +248,7 @@ const mountWatchers = (
   // dropping `shared/`, so we keep this explicit watcher for the cascade
   // behavior. Duplicate add/change events are coalesced downstream.
   watch(pathsConfig.sharedDir, { ignoreInitial: true })
-    .on('add', onFunctionChange)
+    .on('add', onFunctionAdd)
     .on('change', onFunctionChange)
     .on('unlink', onFunctionChange);
 };
@@ -454,12 +455,10 @@ export const setupWatchers = () => {
     }
 
     // Handle normal file additions
-    handleChange(filePath).catch((error: unknown) => {
-      console.log(`[HotReload] handleChange threw an error: ${String(error)}`, 'red');
-    });
+    await handleChange(filePath, { isNewFile: true });
   };
 
-  const handleChange = async (filePath: string) => {
+  const handleChange = async (filePath: string, { isNewFile = false } = {}) => {
     const normalizedPath = normalizeFsPath(filePath);
     invalidateGraphForFile(normalizedPath);
 
@@ -497,6 +496,9 @@ export const setupWatchers = () => {
     if (isRouteFile(normalizedPath)) {
       queueRouteUpsert(normalizedPath);
     } else if (isTypeScriptFile(normalizedPath)) {
+      //? A new file can take over an import that resolved to another file
+      //? (`model.ts` next to `model/index.ts`) or to nothing until now.
+      if (isNewFile) pending.regenerateTypeMap = true;
       queueDependencyChange(normalizedPath);
     }
   };
@@ -515,6 +517,11 @@ export const setupWatchers = () => {
       pending.regenerateTypeMap = true;
       scheduleRound();
     }
+  };
+
+  const handleFunctionAdd = (addedPath: string) => {
+    if (!isTestPath(normalizeFsPath(addedPath))) pending.regenerateTypeMap = true;
+    handleFunctionChange(addedPath);
   };
 
   const handleDelete = (filePath: string) => {
@@ -554,7 +561,7 @@ export const setupWatchers = () => {
   // handleDelete is sync; errors surface inside the scheduleReload callbacks, not at call-site.
   const safeHandleDelete = (p: string): void => { handleDelete(p); };
 
-  mountWatchers(safeHandleAdd, safeHandleChange, safeHandleDelete, handleFunctionChange);
+  mountWatchers(safeHandleAdd, safeHandleChange, safeHandleDelete, handleFunctionAdd, handleFunctionChange);
 
   //? Generate initial type map on startup — fire-and-forget on the next
   //? event-loop tick so server.listen() happens first. Runtime reads from
