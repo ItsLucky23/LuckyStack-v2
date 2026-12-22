@@ -19,11 +19,16 @@ vi.mock("@luckystack/core", () => ({
   },
 }));
 
-import { extractAuth } from "./apiMeta";
-import { disposeTsApi } from "./tsApi";
+vi.mock("./tsApi", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./tsApi")>();
+  return { ...actual, parseSourceText: vi.fn(actual.parseSourceText) };
+});
+
+import { extractAuth, extractDocsMeta, extractHttpMethod, extractRateLimit } from "./apiMeta";
+import * as tsApi from "./tsApi";
 
 afterAll(() => {
-  disposeTsApi();
+  tsApi.disposeTsApi();
 });
 
 const tmpFiles: string[] = [];
@@ -95,5 +100,29 @@ describe("extractAuth — public-by-default (DK-05)", () => {
   it("does not flag hasAdditional for an empty additional[]", () => {
     const file = writeTmp(`export const auth = { login: true, additional: [] };`);
     expect(extractAuth(file)).toEqual({ login: true, hasAdditional: false });
+  });
+});
+
+describe("reading all metadata of one route", () => {
+  it("parses the file once, and again after it changed", () => {
+    const parse = vi.mocked(tsApi.parseSourceText);
+    const route = (limit: number): string => [
+      "/** @docs owner team */",
+      "export const httpMethod = 'PUT' as const;",
+      `export const rateLimit = ${limit};`,
+      "export const auth = { login: true };",
+    ].join("\n");
+    const readAll = (file: string): unknown[] => [
+      extractHttpMethod(file, "saveItem"), extractRateLimit(file), extractAuth(file), extractDocsMeta(file),
+    ];
+
+    const file = writeTmp(route(5));
+    parse.mockClear();
+    expect(readAll(file)).toEqual(["PUT", 5, { login: true, hasAdditional: false }, { owner: "team" }]);
+    expect(parse).toHaveBeenCalledTimes(1);
+
+    fs.writeFileSync(file, route(9));
+    expect(readAll(file)[1]).toBe(9);
+    expect(parse).toHaveBeenCalledTimes(2);
   });
 });
