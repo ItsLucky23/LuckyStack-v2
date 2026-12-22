@@ -4,6 +4,7 @@
 
 | Branch | Ticket(s) | Last updated | Status | Entries |
 |---|---|---|---|---|
+| perf/devkit-one-program | (none) | 2026-12-22 17:45 | active — devkit: one TypeScript Program per save round and per `generateArtifacts` run, type generation skipped when nothing that feeds it changed (ADR 0093) | 1 |
 | fix/app-owned-agents-md | (none) | 2026-12-07 | active — app bezit instructies in de hoofdmap, frameworkcontract onder docs/luckystack/ (ADR 0092), v0.19.0 voorbereid | 1 |
 | fix/csrf-bearer-in-cookie-mode | (none) | 2026-11-25 12:20 | merged 2026-11-25 — PR #16, release v0.18.1. Server: with `acceptBearerInCookieMode` and `@luckystack/login`, a bearer-only request (no session cookie) skips CSRF, like token mode; cookie requests keep CSRF; ADR 0091, council 2 rounds 9/9/9 | 1 |
 | fix/cli-update-unchanged-template | (none) | 2026-11-23 14:30 | merged 2026-11-23 — PR #15, release v0.18.0. Cli: `luckystack update` merges only the framework's change between two versions into edited files (clean merge written, conflict → patch in `dump/`, `.new` only as fallback); Flexbuddy 100 `.new` → 0; ADR 0090, release v0.18.0 | 1 |

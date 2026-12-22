@@ -58,10 +58,22 @@ const unwrapExpression = (node: Expression): Expression => {
   return current;
 };
 
+//? The generator asks for the method, rate limit, auth and docs of one route in
+//? a row. Each parse is a round trip to the compiler process, so the last one is
+//? kept; comparing the content keeps a changed file from reading as the old one.
+let lastParsed: { filePath: string; content: string; sourceFile: SourceFile } | null = null;
+
+const parseRouteFile = (filePath: string): SourceFile => {
+  const content = fs.readFileSync(filePath, 'utf8');
+  if (lastParsed?.filePath !== filePath || lastParsed.content !== content) {
+    lastParsed = { filePath, content, sourceFile: parseSourceText(filePath, content) };
+  }
+  return lastParsed.sourceFile;
+};
+
 export const extractHttpMethod = (filePath: string, apiName: string): HttpMethod => {
   const [error, method] = tryCatchSync((): HttpMethod | undefined => {
-    const content = fs.readFileSync(filePath, 'utf8');
-    const sourceFile = parseSourceText(filePath, content);
+    const sourceFile = parseRouteFile(filePath);
     const decl = findExportedConst(sourceFile, 'httpMethod');
 
     const initializer = decl?.initializer ? unwrapExpression(decl.initializer) : undefined;
@@ -81,8 +93,7 @@ export const extractHttpMethod = (filePath: string, apiName: string): HttpMethod
 
 export const extractRateLimit = (filePath: string): number | false | undefined => {
   const [error, rateLimit] = tryCatchSync((): number | false | undefined => {
-    const content = fs.readFileSync(filePath, 'utf8');
-    const sourceFile = parseSourceText(filePath, content);
+    const sourceFile = parseRouteFile(filePath);
     const decl = findExportedConst(sourceFile, 'rateLimit');
 
     if (decl?.initializer) {
@@ -109,8 +120,7 @@ export type ApiValidationMode = 'strict' | 'relaxed' | { input: 'skip' | 'strict
 
 export const extractValidation = (filePath: string): ApiValidationMode | undefined => {
   const [error, validation] = tryCatchSync((): ApiValidationMode | undefined => {
-    const content = fs.readFileSync(filePath, 'utf8');
-    const sourceFile = parseSourceText(filePath, content);
+    const sourceFile = parseRouteFile(filePath);
     const decl = findExportedConst(sourceFile, 'validation');
 
     if (!decl?.initializer) return undefined;
@@ -206,8 +216,7 @@ const commentToString = (commentValue: unknown): string => {
 
 export const extractDocsMeta = (filePath: string): DocsMeta | undefined => {
   const [error, docsMeta] = tryCatchSync((): DocsMeta | undefined => {
-    const content = fs.readFileSync(filePath, 'utf8');
-    const sourceFile = parseSourceText(filePath, content);
+    const sourceFile = parseRouteFile(filePath);
 
     const result: DocsMeta = {};
 
@@ -256,8 +265,7 @@ export const extractDocsMeta = (filePath: string): DocsMeta | undefined => {
 
 export const extractAuth = (filePath: string): { login: boolean; additional?: Record<string, unknown>[]; hasAdditional: boolean } => {
   const [, auth] = tryCatchSync((): { login: boolean; additional?: Record<string, unknown>[]; hasAdditional: boolean } => {
-    const content = fs.readFileSync(filePath, 'utf8');
-    const sourceFile = parseSourceText(filePath, content);
+    const sourceFile = parseRouteFile(filePath);
     const decl = findExportedConst(sourceFile, 'auth');
     const authInitializer = decl?.initializer ? unwrapExpression(decl.initializer) : undefined;
     //? DK-05 (public-by-default): a route that omits `export const auth` — OR

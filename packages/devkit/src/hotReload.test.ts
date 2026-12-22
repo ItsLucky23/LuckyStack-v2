@@ -44,8 +44,10 @@ vi.mock('./loader', () => ({
 vi.mock('./typeMapGenerator.js', () => ({ generateTypeMapFile: vi.fn() }));
 vi.mock('./prismaClientCheck', () => ({ isPrismaClientMissing: () => false, runPrismaGenerate: vi.fn() }));
 vi.mock('./importDependencyGraph', () => ({
-  findDependentRouteFiles: vi.fn(() => new Set<string>()),
+  findAffectedTargets: vi.fn(),
+  hasSourceChangedSince: () => false,
   invalidateGraphForFile: vi.fn(),
+  isTestPath: (filePath: string) => filePath.endsWith('.test.ts'),
 }));
 vi.mock('./devServerRestart', () => ({ requestDevServerRestart: vi.fn(() => false) }));
 
@@ -62,7 +64,7 @@ const { getGeneratedApiSchemasPath } = await import('@luckystack/core');
 const { setupWatchers } = await import('./hotReload');
 const loader = await import('./loader');
 const { generateTypeMapFile } = await import('./typeMapGenerator.js');
-const { findDependentRouteFiles } = await import('./importDependencyGraph');
+const { findAffectedTargets } = await import('./importDependencyGraph');
 const { requestDevServerRestart } = await import('./devServerRestart');
 const templateInjector = await import('./templateInjector');
 
@@ -75,10 +77,15 @@ const writeFile = (relative: string, content: string): string => {
   return file.replaceAll('\\', '/');
 };
 
-const srcEvents = (): Record<string, (filePath: string) => void> => {
-  const handlers = watchers.get('src');
-  if (!handlers) throw new Error('setupWatchers did not watch the src dir');
+const eventsOf = (dir: string): Record<string, (filePath: string) => void> => {
+  const handlers = watchers.get(dir);
+  if (!handlers) throw new Error(`setupWatchers did not watch the ${dir} dir`);
   return handlers;
+};
+const srcEvents = (): Record<string, (filePath: string) => void> => eventsOf('src');
+
+const affects = (routes: string[], typeMapAffected = routes.length > 0): void => {
+  vi.mocked(findAffectedTargets).mockReturnValue({ routes: new Set(routes), typeMapAffected });
 };
 
 //? Debounce (120ms default) plus slack for the coalesced follow-up tasks.
@@ -101,7 +108,7 @@ afterAll(() => {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(findDependentRouteFiles).mockReturnValue(new Set());
+  affects([]);
   vi.mocked(requestDevServerRestart).mockReturnValue(false);
 });
 
@@ -140,21 +147,23 @@ describe('generated outputs', () => {
     await settle();
 
     expect(generateTypeMapFile).not.toHaveBeenCalled();
-    expect(findDependentRouteFiles).not.toHaveBeenCalled();
+    expect(findAffectedTargets).not.toHaveBeenCalled();
   });
 });
 
 describe('files under a marker that are not routes', () => {
   it('a helper edit regenerates types and cascades to dependent routes', async () => {
     const helper = writeFile('chat/_api/_lib/helpers.ts', 'export const greet = () => "hi";\n');
+    const route = path.join(SRC, 'chat/_api/send_v1.ts').replaceAll('\\', '/');
+    affects([route]);
 
     srcEvents().change?.(helper);
     await settle();
 
     expect(logged()).not.toContain('Invalid API filename');
-    expect(findDependentRouteFiles).toHaveBeenCalledWith(helper);
+    expect(findAffectedTargets).toHaveBeenCalledWith(new Set([helper]));
     expect(generateTypeMapFile).toHaveBeenCalled();
-    expect(loader.upsertApiFromFile).not.toHaveBeenCalledWith(helper);
+    expect(vi.mocked(loader.upsertApiFromFile).mock.calls.map(([file]) => file)).toEqual([route]);
   });
 
   it('a new empty helper is not overwritten with route guidance', async () => {
@@ -164,7 +173,7 @@ describe('files under a marker that are not routes', () => {
     await settle();
 
     expect(fs.readFileSync(helper, 'utf8')).toBe('');
-    expect(loader.upsertApiFromFile).not.toHaveBeenCalledWith(helper);
+    expect(loader.upsertApiFromFile).not.toHaveBeenCalled();
   });
 
   it('a co-located test file is not treated as a misnamed route', async () => {
@@ -174,6 +183,7 @@ describe('files under a marker that are not routes', () => {
     await settle();
 
     expect(logged()).not.toContain('Invalid API filename');
+    expect(generateTypeMapFile).not.toHaveBeenCalled();
   });
 });
 
@@ -181,7 +191,7 @@ describe('a dependency of a route changes', () => {
   it('asks the supervisor to restart instead of re-importing the route', async () => {
     const helper = writeFile('chat/helpers.ts', 'export const x = 1;\n');
     const route = path.join(SRC, 'chat/_api/send_v1.ts').replaceAll('\\', '/');
-    vi.mocked(findDependentRouteFiles).mockReturnValue(new Set([route]));
+    affects([route]);
     vi.mocked(requestDevServerRestart).mockReturnValue(true);
 
     srcEvents().change?.(helper);
@@ -196,13 +206,83 @@ describe('a dependency of a route changes', () => {
   it('without a supervisor it reloads the routes and says a restart is needed', async () => {
     const helper = writeFile('chat/helpers.ts', 'export const x = 2;\n');
     const route = path.join(SRC, 'chat/_api/send_v1.ts').replaceAll('\\', '/');
-    vi.mocked(findDependentRouteFiles).mockReturnValue(new Set([route]));
+    affects([route]);
 
     srcEvents().change?.(helper);
     await settle();
 
-    expect(loader.upsertApiFromFile).toHaveBeenCalledWith(route);
+    expect(loader.upsertApiFromFile).toHaveBeenCalledWith(route, { reuseProgram: true });
     expect(logged()).toContain('keep running its old code until you restart the dev server');
+  });
+
+  it('a burst of changes gets one lookup and one restart', async () => {
+    const files = ['a', 'b', 'c'].map((name) => writeFile(`chat/${name}.ts`, 'export {};\n'));
+    affects([path.join(SRC, 'chat/_api/send_v1.ts').replaceAll('\\', '/')]);
+    vi.mocked(requestDevServerRestart).mockReturnValue(true);
+
+    for (const file of [...files, ...files]) srcEvents().change?.(file);
+    await settle();
+
+    expect(vi.mocked(findAffectedTargets).mock.calls).toEqual([[new Set(files)]]);
+    expect(requestDevServerRestart).toHaveBeenCalledTimes(1);
+  });
+
+  it('migrates the client of a deleted sync server before it restarts', async () => {
+    //? The restarted server generates types without the deleted route, so the
+    //? input type the client needs is only available before the restart.
+    const clientPath = writeFile('chat/_sync/gone_client_v1.ts', 'export const main = () => ({});\n');
+    const helper = writeFile('chat/helpers.ts', 'export const x = 3;\n');
+    affects([path.join(SRC, 'chat/_api/send_v1.ts').replaceAll('\\', '/')]);
+    vi.mocked(requestDevServerRestart).mockReturnValue(true);
+
+    srcEvents().unlink?.(path.join(SRC, 'chat/_sync/gone_server_v1.ts'));
+    srcEvents().change?.(helper);
+    await settle();
+
+    expect(templateInjector.updateClientFileForDeletedServer).toHaveBeenCalledWith(clientPath, '{ message: string }');
+    expect(requestDevServerRestart).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('when the type map is regenerated', () => {
+  const changes: [string, () => void, boolean][] = [
+    ['a UI file nothing generated depends on', () => { srcEvents().change?.(writeFile('chat/Panel.tsx', 'export {};\n')); }, false],
+    ['a test file next to a route', () => { srcEvents().change?.(writeFile('chat/_api/send.test.ts', 'export {};\n')); }, false],
+    ['a test file in a function dir', () => { eventsOf('functions').change?.(path.join(ROOT, 'functions/db.test.ts')); }, false],
+    ['a file the lookup calls relevant', () => { affects([], true); srcEvents().change?.(writeFile('chat/model.ts', 'export {};\n')); }, true],
+    ['a new file, which can take over an import', () => { srcEvents().add?.(writeFile('chat/fresh.ts', 'export {};\n')); }, true],
+    ['a new empty page, once its template is written', () => {
+      const page = writeFile('fresh/page.tsx', '');
+      srcEvents().add?.(page);
+      setTimeout(() => { srcEvents().change?.(page); }, 100);
+    }, true],
+    ['a new file in a function dir', () => { eventsOf('functions').add?.(path.join(ROOT, 'functions/fresh.ts')); }, true],
+    ['a new test file', () => { srcEvents().add?.(writeFile('chat/fresh.test.ts', 'export {};\n')); }, false],
+    ['an added route', () => { srcEvents().add?.(writeFile('chat/_api/fresh_v1.ts', 'export const main = () => ({});\n')); }, true],
+    ['a deleted route', () => { srcEvents().unlink?.(path.join(SRC, 'chat/_api/old_v1.ts')); }, true],
+    ['a non-script file in a function dir', () => { eventsOf('functions').change?.(path.join(ROOT, 'functions/data.json')); }, true],
+  ];
+
+  it.each(changes)('%s', async (_label, change, regenerates) => {
+    change();
+    await settle();
+    expect(generateTypeMapFile).toHaveBeenCalledTimes(regenerates ? 1 : 0);
+  });
+});
+
+describe('one failing step', () => {
+  it('does not drop the rest of the round', async () => {
+    const badRoute = writeFile('items/_api/bad_v1.ts', 'export const main = () => 1;\n');
+    const goodRoute = writeFile('items/_sync/good_server_v1.ts', 'export const main = () => 1;\n');
+    vi.mocked(loader.upsertApiFromFile).mockRejectedValueOnce(new Error('unsupported input type'));
+
+    srcEvents().change?.(badRoute);
+    srcEvents().change?.(goodRoute);
+    await settle();
+
+    expect(loader.upsertSyncFromFile).toHaveBeenCalledTimes(1);
+    expect(generateTypeMapFile).toHaveBeenCalledTimes(1);
+    expect(logged()).toContain('unsupported input type');
   });
 });
 

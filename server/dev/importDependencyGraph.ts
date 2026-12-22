@@ -1,1 +1,1 @@
-export { findDependentRouteFiles } from '../../packages/devkit/src/importDependencyGraph';
+export { findAffectedTargets } from '../../packages/devkit/src/importDependencyGraph';

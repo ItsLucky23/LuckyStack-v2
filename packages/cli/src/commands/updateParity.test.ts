@@ -25,6 +25,7 @@ const SAMPLE_PATHS = [
   'docs/luckystack/AGENTS.md',
   'docs/luckystack/ARCHITECTURE_API.md',
   'scripts/generateGraph.mjs',
+  'scripts/generateArtifacts.ts',
   'scripts/generateTypeMaps.ts',
   '.claude/commands/save.md',
   '.luckystack/templates/page.tsx',

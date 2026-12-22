@@ -5,6 +5,30 @@ All notable changes to `create-luckystack-app` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.20.0] - 2026-12-22
+
+### Added
+
+- `scripts/generateArtifacts.ts`: generates the type map and the server request maps in one process.
+
+### Changed
+
+- **`npm run generateArtifacts` uses about half the CPU time.** Both steps read route types through a TypeScript Program and each built its own; now they share one. Only the first run in a clean checkout, without earlier generated types, builds it twice. The generated files are the same, apart from the formatting below.
+- **`src/_sockets/apiTypes.generated.ts` is no longer formatted with Prettier.** It is an ignored build output.
+
+### Removed
+
+- The `prettier` devDependency: only the formatting step used it.
+
+### Upgrading an existing project
+
+1. `npx luckystack update` adds `scripts/generateArtifacts.ts` and updates `scripts/generateTypeMaps.ts`. It never edits `package.json`, so change the script yourself:
+   `"generateArtifacts": "node scripts/withThreads.mjs tsx --tsconfig tsconfig.server.json scripts/generateArtifacts.ts"`.
+   Until you do, the old command keeps working, without the gain. Update `@luckystack/devkit` in the same step: the new script needs its `keepProgram` option.
+2. Did you edit `scripts/generateServerRequests.ts`? It keeps working: the new script runs your version.
+3. Did you edit `scripts/generateTypeMaps.ts`? `generateArtifacts` no longer runs that file. Move your change to `scripts/generateArtifacts.ts`, after `generateTypeMapFile(...)`.
+4. Remove `prettier` from `devDependencies` if nothing else in your project uses it.
+
 ## [0.19.0] - 2026-12-07
 
 ### Changed

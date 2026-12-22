@@ -16,7 +16,7 @@ import {
   isUnionTypeNode,
 } from 'typescript-7-api/ast/is';
 import { expandType } from './typeMap/tsProgram';
-import { getServerProgram, parseSourceText } from './typeMap/tsApi';
+import { clearWithProgram, getServerProgram, parseSourceText } from './typeMap/tsApi';
 
 type ResolveResult =
   | { status: 'success'; typeText: string }
@@ -60,6 +60,8 @@ const resolvedTypeCache = new Map<string, ResolveResult>();
 export const clearRuntimeTypeResolverCache = () => {
   resolvedTypeCache.clear();
 };
+
+clearWithProgram(resolvedTypeCache);
 
 // ─── string helpers ───────────────────────────────────────────────────────────
 

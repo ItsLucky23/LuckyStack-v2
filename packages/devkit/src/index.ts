@@ -1,5 +1,6 @@
 // Type generation + route validation (consumed by scripts/generate*.ts)
 export { generateTypeMapFile } from './typeMapGenerator';
+export type { GenerateTypeMapOptions } from './typeMapGenerator';
 export {
   getInputTypeFromFile,
   getSyncClientDataType,
@@ -84,6 +85,7 @@ export {
   upsertSyncFromFile,
   removeSyncFromFile,
 } from './loader';
+export type { RouteReloadOptions } from './loader';
 
 // Hot reload wiring (consumed at dev server startup)
 export { setupWatchers } from './hotReload';
