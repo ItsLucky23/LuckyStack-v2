@@ -372,8 +372,8 @@ export const setupWatchers = () => {
       const [label, remove] = isApiRoute(deletePath)
         ? (['API', removeApiFromFile] as const)
         : (['Sync', removeSyncFromFile] as const);
-      remove(deletePath, { reuseProgram: true });
-      console.log(`[HotReload] ${label} removed: ${deletePath}`, 'yellow');
+      const removed = await attempt(`${label} removal of ${deletePath}`, () => { remove(deletePath, { reuseProgram: true }); });
+      if (removed) console.log(`[HotReload] ${label} removed: ${deletePath}`, 'yellow');
     }
 
     //? The first reload also builds the TypeScript Program to read the input

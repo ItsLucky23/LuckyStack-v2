@@ -84,9 +84,8 @@ const collectScriptFiles = (dir: string, output: Set<string>, visited = new Set<
   }
 };
 
-interface ScannedSource {
+interface ScannedSource extends ScannedImports {
   mtimeMs: number;
-  specifiers: string[];
   //? The file changes types without being imported: a declaration file, a
   //? `declare global` / `declare module` block, or a script without any import
   //? or export, whose top-level types are global.
@@ -105,23 +104,38 @@ const GAP = String.raw`(?:\s|//[^\n]*\n|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*`;
 const IMPORT_SPECIFIER = new RegExp(String.raw`\b(?:from|import|(import|require)${GAP}\()${GAP}(?:'([^'\n]+)'|"([^"\n]+)"|\x60([^\x60\n]+)\x60)`, 'g');
 
 //? Prose such as `// the id comes from "session"` reads like an import of an
-//? unknown module. Left in, it would make its file look unresolvable and turn
-//? "skip the type map" off for everything that imports it. `* as x from` and
-//? `* from` can open a line of a real import.
+//? unknown module. `* as x from` and `* from` can open a line of a real import.
 const COMMENT_BEFORE = /(?:^|\s)\/\/|^\s*(?:\/\*(?!.*\*\/)|\*(?!\/|\s*(?:as\b|$)))/;
 
-export const extractImportSpecifiers = (source: string): string[] => {
+//? How far back the text before a match is read. Bounded, because a minified
+//? file is one long line that every match would otherwise read again.
+const COMMENT_LOOKBACK = 300;
+
+export interface ScannedImports {
+  specifiers: string[];
+  /**
+   * Matches that look like prose in a comment. That is a guess (`' // '` in a
+   * string looks the same), so they still count when they name a real file.
+   * Only the ones that lead nowhere are ignored: as an unresolved import they
+   * would switch "skip the type map" off for everything importing the file.
+   */
+  possibleProse: string[];
+}
+
+export const extractImportSpecifiers = (source: string): ScannedImports => {
   const specifiers = new Set<string>();
+  const possibleProse = new Set<string>();
   for (const match of source.matchAll(IMPORT_SPECIFIER)) {
     const [, call, single, double, template] = match;
     //? Only a call takes a template, and a computed one (`./${name}`) names no
     //? file; TypeScript types it as `any`, so no route type can depend on it.
     const specifier = single ?? double ?? (call && !template?.includes('${') ? template : undefined);
     if (!specifier) continue;
-    const lineStart = source.lastIndexOf('\n', match.index) + 1;
-    if (!COMMENT_BEFORE.test(source.slice(lineStart, match.index))) specifiers.add(specifier);
+    const before = source.slice(Math.max(0, match.index - COMMENT_LOOKBACK), match.index);
+    const linePrefix = before.slice(before.lastIndexOf('\n') + 1);
+    (COMMENT_BEFORE.test(linePrefix) ? possibleProse : specifiers).add(specifier);
   }
-  return [...specifiers];
+  return { specifiers: [...specifiers], possibleProse: [...possibleProse] };
 };
 
 const isAmbientSource = (filePath: string, source: string): boolean =>
@@ -143,14 +157,14 @@ const scanSource = (filePath: string): ScannedSource => {
     const source = fs.readFileSync(filePath, 'utf8');
     const scanned: ScannedSource = {
       mtimeMs,
-      specifiers: extractImportSpecifiers(source),
+      ...extractImportSpecifiers(source),
       isAmbient: isAmbientSource(filePath, source),
     };
     scanCache.set(filePath, scanned);
     return scanned;
   } catch {
     scanCache.delete(filePath);
-    return { mtimeMs: 0, specifiers: [], isAmbient: false };
+    return { mtimeMs: 0, specifiers: [], possibleProse: [], isAmbient: false };
   }
 };
 
@@ -174,6 +188,7 @@ const resolutionCandidates = (basePath: string): string[] => {
 //? Stands in for "some project file we could not find". Everything that
 //? depends on it is treated as affected by every change.
 const UNRESOLVED_IMPORT = '<unresolved import>';
+const MODULE_NAME = /^[\w@~#$][\w@~#$./-]*$/;
 
 //? One resolver per graph build: many files import the same modules, so both
 //? lookups are answered once.
@@ -217,8 +232,8 @@ const createImportResolver = (knownFiles: ReadonlySet<string>) => {
 
     //? Neither a file nor a package: probably an alias from the project's own
     //? tsconfig. Not knowing its target only costs an extra type generation.
-    //? Text with a space in it is a string that happened to match, not a name.
-    return isInstalledPackage(specifier) || /\s/.test(specifier) ? null : UNRESOLVED_IMPORT;
+    //? Other text (`')'`, a URL) is a string that happened to match, not a name.
+    return isInstalledPackage(specifier) || !MODULE_NAME.test(specifier) ? null : UNRESOLVED_IMPORT;
   };
 };
 
@@ -242,19 +257,8 @@ export const isTestPath = (filePath: string): boolean =>
 const isServerFunctionFile = (filePath: string): boolean =>
   getServerFunctionDirs().some((dir) => isInside(filePath, dir)) && !isTestPath(filePath);
 
-//? Ambient types only reach routes from files the server Program reads. The
-//? app entry often holds a `declare global` and imports the whole UI, so
-//? without this check every component edit would count. Only a `.tsx` file is
-//? checked: for the rest a needless generation is rare.
-const reachesServerProgram = (filePath: string): boolean =>
-  !/\.[jt]sx$/.test(filePath) || (getServerProgramFiles()?.has(filePath) ?? true);
-
-//? The generator reads routes and server functions, and ambient types reach
-//? both without an import.
-const feedsTypeMap = (filePath: string): boolean =>
-  isRouteFile(filePath)
-  || isServerFunctionFile(filePath)
-  || (scanSource(filePath).isAmbient && reachesServerProgram(filePath));
+//? What the generator starts from.
+const feedsTypeMap = (filePath: string): boolean => isRouteFile(filePath) || isServerFunctionFile(filePath);
 
 const collectProjectFiles = (): Set<string> => {
   const files = new Set<string>();
@@ -286,9 +290,15 @@ const buildReverseDependencies = (files: Set<string>): Map<string, Set<string>> 
   //? A Set visits entries added during iteration, so files found outside the
   //? watched dirs get their own imports read too.
   for (const filePath of files) {
-    if (ownOutputs.has(filePath)) continue;
-    for (const specifier of scanSource(filePath).specifiers) {
-      const importedFile = resolveImport(filePath, specifier);
+    //? Nothing generated is built from a test, and its fixtures hold imports
+    //? that lead nowhere.
+    if (ownOutputs.has(filePath) || isTestPath(filePath)) continue;
+    const { specifiers, possibleProse } = scanSource(filePath);
+    const importedFiles = [
+      ...specifiers.map((specifier) => resolveImport(filePath, specifier)),
+      ...possibleProse.map((specifier) => resolveImport(filePath, specifier)).filter((file) => file !== UNRESOLVED_IMPORT),
+    ];
+    for (const importedFile of importedFiles) {
       if (!importedFile) continue;
       getOrInit(reverseDependencies, importedFile, () => new Set<string>()).add(filePath);
       if (isSupportedScriptFile(importedFile)) files.add(importedFile);
@@ -311,8 +321,8 @@ export interface AffectedTargets {
   routes: Set<string>;
   /**
    * Whether the generated types can differ after this change. False only when
-   * no route, server function or ambient declaration depends on it; every case
-   * that cannot be decided from the imports counts as true.
+   * the last server Program did not read the file and no route or server
+   * function imports it; every case that cannot be decided counts as true.
    */
   typeMapAffected: boolean;
 }
@@ -324,14 +334,21 @@ export const findAffectedTargets = (changedFilePaths: Iterable<string>): Affecte
   const reverseDependencies = buildReverseDependencies(files);
   const dependents = collectDependents(changedFiles, reverseDependencies);
 
+  //? The Program's own file list covers every way a type can reach a route,
+  //? such as a global declaration under `server/` or an alias this graph does
+  //? not know. The graph adds what that list cannot have yet: files that are
+  //? new, or that something started to import after the Program was built.
+  const programFiles = getServerProgramFiles();
   const typeMapAffected =
-    changedFiles.some((file) =>
+    !programFiles
+    || changedFiles.some((file) =>
+      programFiles.has(file)
       //? Deleted, or outside the dirs we read: its old content is unknown.
-      !files.has(file)
+      || !files.has(file)
       //? Project config types reach every route through module augmentation.
       || file.endsWith('/config.ts')
       || scanSource(file).isAmbient)
-    || [...dependents, ...collectDependents([UNRESOLVED_IMPORT], reverseDependencies)].some((file) => feedsTypeMap(file));
+    || [...dependents, ...collectDependents([UNRESOLVED_IMPORT], reverseDependencies)].some((file) => feedsTypeMap(file) || programFiles.has(file));
 
   return { routes: new Set([...dependents].filter((file) => isRouteFile(file))), typeMapAffected };
 };
