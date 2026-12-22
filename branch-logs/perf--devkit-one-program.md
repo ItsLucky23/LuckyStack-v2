@@ -21,4 +21,5 @@
 - Three independent review rounds changed the skip rule. It first asked the import graph alone and needed exceptions for global declarations, unresolvable imports and prose in comments; each round found another gap. Now the last server Program's file list decides and new or deleted files always regenerate, which removed all those exceptions.
 - Checked on a large consumer (2,928 scripts under `src`, `shared` and `functions`): 847 are outside the server Program and skip generation. The earlier exception for unresolvable imports had switched the rule off there completely, because of the text `')'` in one file.
 - `generateArtifacts` on that consumer (3 runs each): 63.4-65.3 down to 35.0-37.2 CPU-seconds, wall time 43-46 down to 27-28 s; output identical apart from formatting.
-- `npm run verify` passed (lint, typecheck, build, 2,999 tests). The counting test fails on the old code: 3 builds instead of 1 for four routes plus the type map.
+- Ships as 0.20.0. 0.19.0 was tagged but never published: its publish run stopped at the production audit, fixed in PR #20.
+- CI (Node 22 and 24) ran the full suite on the final code. The build-counting test fails on the old code: 3 builds instead of 1 for four routes plus the type map.
