@@ -152,8 +152,8 @@ describe('generateTypeMapFile on a clean checkout', () => {
   }, 180_000);
 
   it('does no bootstrap in the steady state, also when the file was reformatted', async () => {
-    //? The scaffolded generateTypeMaps script runs prettier over the file after
-    //? each run, so the fixed-part check must not depend on formatting.
+    //? A consumer may run a formatter over the file after each run, so the
+    //? fixed-part check must not depend on formatting.
     const formatted = await format(readArtifact(TYPES), { parser: 'typescript' });
     expect(formatted).not.toBe(readArtifact(TYPES));
     fs.writeFileSync(path.join(workspace, TYPES), formatted);

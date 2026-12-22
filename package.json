@@ -53,7 +53,7 @@
     "lint:server": "eslint \"server/**/*.ts\" \"shared/**/*.ts\" \"config.ts\" --cache --cache-location .eslintcache --ignore-pattern \"**/*.generated.*\" --ignore-pattern \"server/prod/generatedApis.ts\" --ignore-pattern \"server/prod/generatedApis.*.ts\"",
     "lint:all": "npm run lint",
     "lint:packages": "eslint \"packages/*/src/**/*.ts\" --cache --cache-location .eslintcache --ignore-pattern \"**/*.generated.*\" --ignore-pattern \"**/*.test.ts\" --ignore-pattern \"packages/devkit/src/templates/page_*.template.ts\"",
-    "generateArtifacts": "node scripts/runParallel.mjs \"tsx --tsconfig tsconfig.server.json scripts/generateTypeMaps.ts\" \"tsx --tsconfig tsconfig.server.json scripts/generateServerRequests.ts\"",
+    "generateArtifacts": "node scripts/withThreads.mjs tsx --tsconfig tsconfig.server.json scripts/generateArtifacts.ts",
     "typecheck": "node scripts/withThreads.mjs --max-threads 4 bun check -b --no-pretty --all --threads {threads}",
     "buildClient": "tsx --tsconfig tsconfig.server.json scripts/generateTypeMaps.ts && node scripts/runParallel.mjs \"npm run typecheck\" \"vite build\"",
     "buildServer": "npm run generateArtifacts && node scripts/bundleServer.mjs",

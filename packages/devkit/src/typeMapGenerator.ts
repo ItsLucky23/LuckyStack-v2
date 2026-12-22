@@ -19,8 +19,19 @@ import { getSrcDir } from '@luckystack/core';
 import { assertNoDuplicateNormalizedRouteKeys, assertNoDuplicatePageRoutes, assertValidRouteNaming } from './routeNamingValidation';
 import { getOrInit } from './internal/mapUtils';
 
-interface GenerateTypeMapOptions {
+export interface GenerateTypeMapOptions {
   quiet?: boolean;
+  /**
+   * Read types from the current TypeScript Program instead of building a new
+   * one. Only for a caller that knows no source changed since it was built.
+   */
+  reuseProgram?: boolean;
+  /**
+   * Leave the Program and its compiler process running, so the caller can read
+   * more types from exactly the Program this run used. The caller then owns
+   * stopping it (ending the process is enough).
+   */
+  keepProgram?: boolean;
 }
 
 //? Per-page map of versioned API entries, keyed by `pagePath -> `${name}@${version}``.
@@ -224,7 +235,7 @@ const renderFixedTypeMapPart = (): FixedTypeMapPart => {
 };
 
 const runTypeMapGeneration = (options: GenerateTypeMapOptions): void => {
-  const { quiet = false } = options;
+  const { quiet = false, reuseProgram = false } = options;
   assertValidRouteNaming({
     srcDir: getSrcDir(),
     context: 'generating API/sync type maps',
@@ -241,8 +252,9 @@ const runTypeMapGeneration = (options: GenerateTypeMapOptions): void => {
     context: 'generating API/sync type maps',
   });
 
-  // Rebuild the TypeScript Program on each generation to pick up file changes.
-  invalidateProgramCache();
+  // Rebuild the TypeScript Program to pick up file changes, unless the caller
+  // vouches for the current one.
+  if (!reuseProgram) invalidateProgramCache();
 
   //? Functions + shared types first: routes import them from the generated
   //? file, so it must be current before route extraction (see typeMapBootstrap).
@@ -298,6 +310,6 @@ export const generateTypeMapFile = (options: GenerateTypeMapOptions = {}): void 
   try {
     runTypeMapGeneration(options);
   } finally {
-    disposeTsApi();
+    if (!options.keepProgram) disposeTsApi();
   }
 };

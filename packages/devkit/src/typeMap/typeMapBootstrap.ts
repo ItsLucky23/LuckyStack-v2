@@ -40,9 +40,8 @@ const MAX_BOOTSTRAP_WRITES = 2;
 const renderTypeMapBootstrap = (fixed: FixedTypeMapPart): string =>
 	buildTypeMapArtifacts({ typesByPage: new Map(), syncTypesByPage: new Map(), ...fixed }).content;
 
-//? Formatting-insensitive form of a declaration. Consumers format the generated
-//? file (the scaffolded script runs prettier), so text comparison would fail on
-//? every run. Separators, quotes and comments are not AST nodes; redundant type
+//? Formatting-insensitive form of a declaration. A consumer may format the
+//? generated file after each run, so text comparison would fail on every run. Separators, quotes and comments are not AST nodes; redundant type
 //? parentheses are skipped because formatters add or drop them.
 const canonicalNode = (node: Node): string => {
 	if (isParenthesizedTypeNode(node)) return canonicalNode(node.type);
