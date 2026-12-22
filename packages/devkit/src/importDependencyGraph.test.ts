@@ -145,16 +145,18 @@ describe('hasSourceChangedSince', () => {
   it('sees a new script, and a changed or deleted file the Program read outside the watched dirs', () => {
     const outside = writeOutsideSrc('server/limits.ts', 'export const limit = 1;\n');
     const future = Date.now() + 60_000;
+    //? Not exactly `future`: Node 22 can read a set time back just below it.
+    const later = new Date(future + 1000);
     expect(hasSourceChangedSince(future, [outside])).toBe(false);
 
-    fs.utimesSync(outside, new Date(future), new Date(future));
+    fs.utimesSync(outside, later, later);
     expect(hasSourceChangedSince(future, [outside])).toBe(true);
     fs.rmSync(outside);
     expect(hasSourceChangedSince(future, [outside])).toBe(true);
 
     expect(hasSourceChangedSince(future, [])).toBe(false);
     const added = writeFile('late/new.ts', 'export {};\n');
-    fs.utimesSync(added, new Date(future), new Date(future));
+    fs.utimesSync(added, later, later);
     expect(hasSourceChangedSince(future, [])).toBe(true);
     fs.rmSync(added);
   });
