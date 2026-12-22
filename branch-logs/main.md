@@ -1637,3 +1637,13 @@ PR #9 kreeg om een verwante reden nooit CI: `pull_request` draait tegen `refs/pu
 **Release.** PR #16 (fix(server): bearer-only requests skip CSRF in cookie mode (0.18.1)) gemerged op GitHub `main` als `805ad54`, daarna tag `v0.18.1` → `ci` run 45603860449 groen en `publish.yml` run 45603881005 groen. Registry 17/17 met provenance (~5 min propagatie, api en presence het laatst), `latest` = 0.18.1. Vooraf: `verify` 2936/2936, PR-`ci` 4/4 groen, council 2 rondes (Claude Opus 5.5, GPT-6.2 Sol, GPT-6.2 Astra: 8/6/7 → 9/9/9). Tarball-spotcheck: server-dist bevat `isHeaderOnlyBearer`, server hangt af van core `^0.18.1`. Copilot-review kon niet draaien (quotum op). `pack:dry`, `publish:dry`, `audit:production` en de e2e-matrix niet lokaal gedraaid; de publish-workflow draaide audit en `pack:dry` wel.
 
 **Files:** `branch-logs/{main,INDEX}.md`. Tag `v0.18.1`.
+
+## 2026-12-22 18:45 — v0.20.0 gepubliceerd
+
+**User prompt (summary):** onderzoeken waarom de compilerprocessen (`tsc --api`) op de dev-machine zoveel rekentijd gebruiken, de aangeraden punten uitwerken, meten, en alles rond LuckyStack meteen uitbrengen (werk op `perf/devkit-one-program`, zie die log).
+
+**Release.** PR #21 (perf(devkit): one TypeScript Program per save round) gemerged op GitHub `main` als `b814fbe`, daarna tag `v0.20.0` → `ci` groen en `publish.yml` run 51125007311 groen. Bevat ook 0.19.0: die tag bestaat, maar de publicatie stopte toen op `audit:production`; opgelost in PR #20 (cross-spawn, react-router, socket.io, ws). Vooraf: PR-`ci` 4/4 groen, vier leesreviews met alle punten opgelost, gemeten op een groot consumentproject.
+
+**Open.** `scripts/runParallel.mjs` roept `process.exit` aan voordat de uitvoer is weggeschreven, dus CI kapt het log van een mislukte testrun af vóór de naam van de test. npm meldt bij het publiceren dat tokens die 2FA omzeilen worden beperkt.
+
+**Files:** `branch-logs/{main,INDEX}.md`. Tag `v0.20.0`.
