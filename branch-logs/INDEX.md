@@ -4,7 +4,8 @@
 
 | Branch | Ticket(s) | Last updated | Status | Entries |
 |---|---|---|---|---|
-| fix/run-parallel-log | (none) | 2026-12-22 21:50 | active — `runParallel.mjs` en `buildPackages.mjs` schrijven hun hele log weg voordat ze stoppen; CI kapte de naam van een mislukte test af | 1 |
+| chore/npm-trusted-publishing | (none) | 2026-12-23 08:45 | active — `publish.yml` publiceert via npm trusted publishing, zonder `NPM_TOKEN` (ADR 0094); de koppelingen op npmjs.com moeten nog worden ingesteld, vlak voor de volgende release | 1 |
+| fix/run-parallel-log | (none) | 2026-12-22 21:50 | merged 2026-12-22 — PR #22. `runParallel.mjs` en `buildPackages.mjs` schrijven hun hele log weg voordat ze stoppen; CI kapte de naam van een mislukte test af | 1 |
 | perf/devkit-one-program | (none) | 2026-12-22 17:45 | merged 2026-12-22 — PR #21, release v0.20.0. Devkit: one TypeScript Program per save round and per `generateArtifacts` run, type generation skipped when nothing that feeds it changed (ADR 0093) | 1 |
 | fix/app-owned-agents-md | (none) | 2026-12-07 | active — app bezit instructies in de hoofdmap, frameworkcontract onder docs/luckystack/ (ADR 0092), v0.19.0 voorbereid | 1 |
 | fix/csrf-bearer-in-cookie-mode | (none) | 2026-11-25 12:20 | merged 2026-11-25 — PR #16, release v0.18.1. Server: with `acceptBearerInCookieMode` and `@luckystack/login`, a bearer-only request (no session cookie) skips CSRF, like token mode; cookie requests keep CSRF; ADR 0091, council 2 rounds 9/9/9 | 1 |
