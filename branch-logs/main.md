@@ -1647,3 +1647,11 @@ PR #9 kreeg om een verwante reden nooit CI: `pull_request` draait tegen `refs/pu
 **Open.** `scripts/runParallel.mjs` roept `process.exit` aan voordat de uitvoer is weggeschreven, dus CI kapt het log van een mislukte testrun af vóór de naam van de test. npm meldt bij het publiceren dat tokens die 2FA omzeilen worden beperkt.
 
 **Files:** `branch-logs/{main,INDEX}.md`. Tag `v0.20.0`.
+
+## 2026-12-23 09:10 — v0.20.1 gepubliceerd, zonder npm-token
+
+**User prompt (summary):** overstappen op npm trusted publishing vóór npm publiceren met tokens stopt (streefdatum 28 februari 2027) (werk op `chore/npm-trusted-publishing`, zie die log).
+
+**Release.** De 17 pakketten zijn met `npm trust github` aan `publish.yml` gekoppeld. PR #23 gemerged op GitHub `main` als `89f6b11`, daarna `ci` groen, tag `v0.20.1` en `publish.yml` run 51281389844 groen. Registry 17/17, `latest` = 0.20.1, uitgever "GitHub Actions" met SLSA-provenance. Bevat ook PR #22: `runParallel.mjs` schrijft het hele CI-log weg.
+
+**Files:** `branch-logs/{main,INDEX}.md`. Tag `v0.20.1`.
