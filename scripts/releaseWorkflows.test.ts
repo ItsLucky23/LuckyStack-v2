@@ -131,6 +131,21 @@ describe('publish.yml — a green ci run gates the real publish (sweep 113)', ()
   });
 });
 
+describe('publish.yml — npm trusted publishing without a token (ADR 0094)', () => {
+  it('passes no npm token to any step', () => {
+    expect(publishYml).not.toMatch(/NPM_TOKEN|NODE_AUTH_TOKEN|_authToken/);
+  });
+
+  it('may request the OIDC id-token that npm exchanges', () => {
+    expect(publishYml).toMatch(/permissions:[\s\S]*?\n\s+id-token: write/);
+  });
+
+  it('pins an npm version that supports trusted publishing (>= 11.5.1)', () => {
+    const [major = 0, minor = 0, patch = 0] = (/npm install -g npm@(\d+\.\d+\.\d+)/.exec(publishYml)?.[1] ?? '').split('.').map(Number);
+    expect(major * 1e6 + minor * 1e3 + patch).toBeGreaterThanOrEqual(11_005_001);
+  });
+});
+
 describe('workflow npm scripts exist (sweep 115)', () => {
   //? ci.yml ran `npm run test:e2e`, which the root package.json never defined;
   //? `continue-on-error` hid the failure.

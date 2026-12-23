@@ -5,6 +5,9 @@
 //?   1. `npm login` as an account that is a member of the `@luckystack` org.
 //?   2. The org must exist: `npm org create luckystack` (one-time).
 //?   3. A clean working tree committed + tagged (this script does NOT commit).
+//?   4. CI has no npm token (ADR 0094): every package needs `publish.yml` as its
+//?      trusted publisher on npmjs.com. That can only be set on a package that
+//?      exists, so publish the first version of a NEW package by hand.
 //?
 //? This script ALWAYS runs a fresh `npm run build:packages` first so no stale
 //? dist is shipped, then publishes each package with `--access public` and npm
