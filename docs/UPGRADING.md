@@ -31,6 +31,24 @@ Framework helper scripts are moving from copied files under `scripts/` into inst
 | --- | --- | --- |
 | `scaffold:page` | `node scripts/scaffoldPage.mjs` | `luckystack-devkit scaffold-page` |
 | `scaffold:test` | `node scripts/scaffoldRouteTest.mjs` | `luckystack-devkit scaffold-test` |
+| `generateArtifacts` | `node scripts/withThreads.mjs tsx --tsconfig tsconfig.server.json scripts/generateArtifacts.ts` | `luckystack-devkit generate-artifacts` |
+| `lint` | `node scripts/withThreads.mjs --mb-per-thread 2048 --max-threads 3 eslint ...` | `luckystack-devkit with-threads --mb-per-thread 2048 --max-threads 3 eslint ...` |
+| `verify` | `npm run generateArtifacts && node scripts/runParallel.mjs ...` | `npm run generateArtifacts && luckystack-devkit run-parallel ...` |
+| `prisma:generate` | `tsx --tsconfig tsconfig.server.json scripts/prismaWithSecrets.ts generate` | `luckystack-devkit prisma generate` |
+| `prisma:db:push` | `tsx --tsconfig tsconfig.server.json scripts/prismaWithSecrets.ts db push` | `luckystack-devkit prisma db push` |
+| `prisma:migrate:dev` | `tsx --tsconfig tsconfig.server.json scripts/prismaWithSecrets.ts migrate dev` | `luckystack-devkit prisma migrate dev` |
+| `build` (`scripts/bundleServer.mjs`) | Long copied `scripts/bundleServer.mjs` | Keep `node scripts/bundleServer.mjs`. An app with an unedited copy can replace it with the short app-owned wrapper below; an edited copy keeps working unchanged. |
+
+Short `scripts/bundleServer.mjs` wrapper (delivered once for new scaffolds; pass `define`, `external`, or `entries` when needed):
+
+```js
+import { bundleServer } from '@luckystack/devkit/bundle';
+
+bundleServer().catch((error) => {
+  console.error('Server bundle failed:', error);
+  process.exit(1);
+});
+```
 
 ## Preserve ownership
 

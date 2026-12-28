@@ -68,7 +68,7 @@ jobs:
       # `verify` builds the packages first (eslint.luckystack.config.js imports
       # @luckystack/core/eslint from core's dist, so lint needs it), then runs
       # lint, typecheck, client build, server bundle and the unit tests at the
-      # same time inside one thread budget (scripts/runParallel.mjs). Each
+      # same time inside one thread budget (`luckystack-devkit run-parallel`). Each
       # command's log is printed as one labelled block when it finishes.
       #
       # Unit tests, not `npm run test`: that live-server sweep hits a running

@@ -8,7 +8,7 @@
 //? dependency is in the declarations, and `tsc -b` orders those itself from each
 //? package tsconfig's `references`, building independent packages in parallel.
 //? So every tsup build and the declaration build start at once, sharing one
-//? thread budget (scripts/threadBudget.mjs, LUCKYSTACK_MAX_THREADS).
+//? thread budget (`packages/devkit/src/threadBudget.ts`, LUCKYSTACK_MAX_THREADS).
 //?
 //? The declaration outputs are cleaned first (`tsc -b --clean`) so a published
 //? dist never carries a stale .d.ts for a deleted source file; tsup's own clean
@@ -29,7 +29,7 @@ import path from 'node:path';
 import process from 'node:process';
 
 import { fixDeclarationSpecifiers } from './fixDeclarationSpecifiers.mjs';
-import { getThreadBudget, threadEnv } from './threadBudget.mjs';
+import { getThreadBudget, threadEnv } from '../packages/devkit/src/threadBudget.ts';
 
 const ALL_PACKAGES = [
   'core',
