@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- **Template `postinstall` script** (`node scripts/aiRefresh.mjs --if-missing`), which broke `npm ci --omit=dev` in production Docker builds; `@luckystack/mcp` now populates missing caches in the background at boot.
+- **Template `postinstall` script** (`node scripts/aiRefresh.mjs --if-missing`), which made `docker build` fail in a new project: the image installs dependencies before it copies `scripts/`. `@luckystack/mcp` now populates missing caches in the background at boot.
 - **No longer shipped to new apps:** `scripts/lintInvariants.mjs`, `scripts/checkRecordIds.mjs`, `scripts/generateProductOverview.mjs`, `scripts/help.mjs`, `luckystack.invariants.json`, `.githooks/pre-commit`, and the `ai:lint`, `ai:check-ids`, `ai:product`, `help`, and `prepare` npm scripts. See `docs/luckystack/UPGRADING.md` ("Scripts that moved into packages") for upgrade steps.
 
 ## [0.22.0] - 2026-12-29

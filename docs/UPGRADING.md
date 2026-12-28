@@ -61,7 +61,7 @@ If your own scripts import `scripts/threadBudget.mjs`, import `@luckystack/devki
 
 The `luckystack-ai` commands come from `@luckystack/mcp`. Install it in `devDependencies` before changing the `ai:*` commands.
 
-Remove `"postinstall": "node scripts/aiRefresh.mjs --if-missing"` from `package.json`: production installs (`npm ci --omit=dev`) do not install devDependencies, and `@luckystack/mcp` now runs `refresh --if-missing` in the background on boot.
+Remove `"postinstall": "node scripts/aiRefresh.mjs --if-missing"` from `package.json`, also if you change nothing else. The starter `Dockerfile` installs dependencies before it copies `scripts/`, so the image build stops on `Cannot find module '/app/scripts/aiRefresh.mjs'`. `@luckystack/mcp` now creates missing files in the background when it starts.
 
 No longer shipped to new apps (existing copies stay untouched until you remove them after `luckystack update` writes `.removed` notices):
 
