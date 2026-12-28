@@ -26,6 +26,31 @@ const copyTemplate = (): string => {
   return target;
 };
 
+//? Pre-0.21 scaffoldPage.mjs snippet used to verify legacy apps that still ship
+//? `scripts/scaffoldPage.mjs` keep working with strip + restore.
+const LEGACY_SCAFFOLD_PAGE_MJS = `const PAGE_DASHBOARD_TEMPLATE = \`//? Dashboard page template — wrapped in the \\\`'home'\\\` template.
+//? Includes a login-required middleware as a sane default — adjust the role
+//? check or remove the middleware if this page is public.
+
+import type { PageMiddleware } from '@luckystack/core/client';
+//@ts-ignore Relative import: '{{REL_PATH}}' is replaced at scaffold time.
+import type { SessionLayout } from '{{REL_PATH}}config';
+
+export const template = 'home';
+
+//? Default: require login. Customize for role checks
+//? (e.g. \\\`if (!session.admin) return undefined;\\\` to bounce non-admins back).
+export const middleware: PageMiddleware<SessionLayout> = ({ session }) => {
+  if (!session) return { success: false, redirect: '/login' };
+  return { success: true };
+};
+
+export default function Page() { return null; }
+\`;
+`;
+
+const CURRENT_GENERATORS = GUARDLESS_GENERATORS.filter(({ rel }) => rel !== 'scripts/scaffoldPage.mjs');
+
 describe('stripGeneratorLoginGuards', () => {
   it('leaves the same generators as the --auth=none scaffold', () => {
     const scaffolded = copyTemplate();
@@ -34,7 +59,7 @@ describe('stripGeneratorLoginGuards', () => {
 
     expect(unmatchedGuardedGenerators(managed)).toEqual([]);
     expect(stripGeneratorLoginGuards(managed)).toEqual([]);
-    for (const { rel } of GUARDLESS_GENERATORS) {
+    for (const { rel } of CURRENT_GENERATORS) {
       expect(fs.readFileSync(path.join(managed, rel), 'utf8'), rel).toBe(fs.readFileSync(path.join(scaffolded, rel), 'utf8'));
     }
     //? A second run finds nothing left to strip and reports nothing.
@@ -52,6 +77,19 @@ describe('stripGeneratorLoginGuards', () => {
     expect(stripGeneratorLoginGuards(managed)).toEqual([rel]);
     expect(fs.readFileSync(file, 'utf8')).toBe(edited);
   });
+
+  it('still strips and restores a pre-0.21 scripts/scaffoldPage.mjs when present', () => {
+    const legacy = copyTemplate();
+    const rel = 'scripts/scaffoldPage.mjs';
+    const file = path.join(legacy, rel);
+    fs.writeFileSync(file, LEGACY_SCAFFOLD_PAGE_MJS);
+
+    expect(stripGeneratorLoginGuards(legacy)).toEqual([]);
+    expect(fs.readFileSync(file, 'utf8')).not.toMatch(/^\s*if \(!session\) return \{ success: false, redirect: '\/login' \};/m);
+
+    expect(restoreGeneratorLoginGuards(legacy)).toEqual([]);
+    expect(fs.readFileSync(file, 'utf8')).toBe(LEGACY_SCAFFOLD_PAGE_MJS);
+  });
 });
 
 //? Review 2 T2: `add login` after an `--auth=none` scaffold left the generators
@@ -63,7 +101,7 @@ describe('restoreGeneratorLoginGuards', () => {
     const credentials = copyTemplate();
 
     expect(restoreGeneratorLoginGuards(scaffolded)).toEqual([]);
-    for (const { rel } of GUARDLESS_GENERATORS) {
+    for (const { rel } of CURRENT_GENERATORS) {
       expect(fs.readFileSync(path.join(scaffolded, rel), 'utf8'), rel).toBe(fs.readFileSync(path.join(credentials, rel), 'utf8'));
     }
     //? Already guarded: a second run changes and reports nothing.
@@ -74,7 +112,7 @@ describe('restoreGeneratorLoginGuards', () => {
   it('leaves an edited guardless generator alone and reports it', () => {
     const scaffolded = copyTemplate();
     pruneAuthNone(scaffolded);
-    const rel = 'scripts/scaffoldPage.mjs';
+    const rel = '.luckystack/templates/page_dashboard.template.tsx';
     const file = path.join(scaffolded, rel);
     const edited = fs.readFileSync(file, 'utf8').replace('so the page is public', 'so our pages are public');
     fs.writeFileSync(file, edited);

@@ -166,7 +166,7 @@ const addLoginChange = (): Change => ({
   effects: [
     `+ ${LOGIN_PKG}`,
     '+ src/login, src/register, src/reset-password, src/settings, src/_components/LoginForm.tsx',
-    '+ restore the /login guard in the generators for new pages (.luckystack/templates/page_dashboard.template.tsx, scripts/scaffoldPage.mjs)',
+    '+ restore the /login guard in the dashboard page template (.luckystack/templates/page_dashboard.template.tsx)',
   ],
   apply: (ctx) => addLogin(ctx.project, { install: false, cliVersion: ctx.cliVersion }),
 });
@@ -193,7 +193,7 @@ const removeLoginChange = (root?: string): Change => ({
     "- config.ts: credentials → false, forgotPassword → 'disabled'",
     '- unregister the notification hooks in luckystack/server/index.ts',
     '- strip login sections from README.md (best-effort)',
-    '- drop the /login guard from the generators for new pages (.luckystack/templates/page_dashboard.template.tsx, scripts/scaffoldPage.mjs)',
+    '- drop the /login guard from the dashboard page template (.luckystack/templates/page_dashboard.template.tsx)',
     ...(root === undefined ? [] : unmatchedGuardedGenerators(root).map((rel) => `⚠ ${rel} was edited, so its /login guard stays — remove it by hand or new pages redirect to the missing /login`)),
     '⚠ if a page redirects to /login (e.g. src/page.tsx middleware), update it — the auth routes are gone',
   ],

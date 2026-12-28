@@ -2116,20 +2116,19 @@ const prunePresence = (targetDir: string): void => {
   ]);
 };
 
-//? Edits that strip the login guard from a dashboard-page generator (auth
-//? 'none'). The dev template injector's page template and scaffoldPage.mjs
-//? differ only in their ts-ignore wording and in that the .mjs keeps the page
-//? inside a template literal (escaped backticks).
-const guardlessDashboardEdits = (tsIgnoreLine: string, backtick: string): [string, string][] => [
+//? Edits that strip the login guard from `.luckystack/templates/page_dashboard.template.tsx`
+//? for auth 'none' scaffolds (both the dev injector and `luckystack-devkit scaffold-page`
+//? read this template).
+const GUARDLESS_DASHBOARD_EDITS: [string, string][] = [
   [
     `//? Includes a login-required middleware as a sane default — adjust the role
 //? check or remove the middleware if this page is public.`,
     `//? No auth in this project, so the page is public: add an
-//? ${backtick}export const middleware${backtick} when it needs a guard.`,
+//? \`export const middleware\` when it needs a guard.`,
   ],
   [
     `import type { PageMiddleware } from '@luckystack/core/client';
-${tsIgnoreLine}
+//@ts-ignore We replace {{REL_PATH}} with the relative path to the project root at scaffold time.
 import type { SessionLayout } from '{{REL_PATH}}config';
 
 `,
@@ -2137,7 +2136,7 @@ import type { SessionLayout } from '{{REL_PATH}}config';
   ],
   [
     `//? Default: require login. Customize for role checks
-//? (e.g. ${backtick}if (!session.admin) return undefined;${backtick} to bounce non-admins back).
+//? (e.g. \`if (!session.admin) return undefined;\` to bounce non-admins back).
 export const middleware: PageMiddleware<SessionLayout> = ({ session }) => {
   if (!session) return { success: false, redirect: '/login' };
   return { success: true };
@@ -2254,19 +2253,12 @@ export default Dashboard;`,
     ],
   ]);
 
-  //? New pages get the same treatment: the dashboard page template (applied by
-  //? the dev template injector to admin/dashboard/settings/... folders) and the
-  //? dashboard variant of `npm run scaffold:page` both default to a guard that
-  //? sends a null session to /login. Without auth the session is always null and
-  //? /login does not exist, so such a page could never be opened.
-  editScaffoldFile(targetDir, '.luckystack/templates/page_dashboard.template.tsx', guardlessDashboardEdits(
-    '//@ts-ignore We replace {{REL_PATH}} with the relative path to the project root at scaffold time.',
-    '`',
-  ));
-  editScaffoldFile(targetDir, 'scripts/scaffoldPage.mjs', guardlessDashboardEdits(
-    "//@ts-ignore Relative import: '{{REL_PATH}}' is replaced at scaffold time.",
-    '\\`',
-  ));
+  //? New pages get the same treatment: the dashboard page template (used by
+  //? both the dev template injector and `luckystack-devkit scaffold-page`)
+  //? defaults to a guard that sends a null session to /login. Without auth the
+  //? session is always null and /login does not exist, so such a page could
+  //? never be opened.
+  editScaffoldFile(targetDir, '.luckystack/templates/page_dashboard.template.tsx', GUARDLESS_DASHBOARD_EDITS);
 
   //? Home shell: drop the settings + sign-out links (those routes no longer
   //? exist) and the now-unused translator wiring.
