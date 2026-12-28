@@ -38,6 +38,13 @@ Framework helper scripts are moving from copied files under `scripts/` into inst
 | `prisma:db:push` | `tsx --tsconfig tsconfig.server.json scripts/prismaWithSecrets.ts db push` | `luckystack-devkit prisma db push` |
 | `prisma:migrate:dev` | `tsx --tsconfig tsconfig.server.json scripts/prismaWithSecrets.ts migrate dev` | `luckystack-devkit prisma migrate dev` |
 | `build` (`scripts/bundleServer.mjs`) | Long copied `scripts/bundleServer.mjs` | Keep `node scripts/bundleServer.mjs`. An app with an unedited copy can replace it with the short app-owned wrapper below; an edited copy keeps working unchanged. |
+| `ai:refresh` | `node scripts/aiRefresh.mjs` | `luckystack-ai refresh` |
+| `ai:capabilities` | `node scripts/generateAiCapabilities.mjs` | `luckystack-ai capabilities` |
+| `ai:project-index` | `node scripts/generateProjectIndex.mjs` | `luckystack-ai project-index` |
+| `ai:decisions` | `node scripts/generateDecisionsIndex.mjs` | `luckystack-ai decisions` |
+| `ai:lessons` | `node scripts/generateLessonsIndex.mjs` | `luckystack-ai lessons` |
+| `ai:graph` | `node scripts/generateGraph.mjs` | `luckystack-ai graph` |
+| `ai:doc-staleness` | `node scripts/checkDocStaleness.mjs` | `luckystack-ai doc-staleness` |
 
 Short `scripts/bundleServer.mjs` wrapper (delivered once for new scaffolds; pass `define`, `external`, or `entries` when needed):
 
@@ -51,6 +58,20 @@ bundleServer().catch((error) => {
 ```
 
 If your own scripts import `scripts/threadBudget.mjs`, import `@luckystack/devkit/thread-budget` instead before you remove the file.
+
+The `luckystack-ai` commands come from `@luckystack/mcp`. Install it in `devDependencies` before changing the `ai:*` commands.
+
+Remove `"postinstall": "node scripts/aiRefresh.mjs --if-missing"` from `package.json`, also if you change nothing else. The starter `Dockerfile` installs dependencies before it copies `scripts/`, so the image build stops on `Cannot find module '/app/scripts/aiRefresh.mjs'`. `@luckystack/mcp` now creates missing files in the background when it starts.
+
+No longer shipped to new apps (existing copies stay untouched until you remove them after `luckystack update` writes `.removed` notices):
+
+- `scripts/lintInvariants.mjs`, `luckystack.invariants.json` (`ai:lint`)
+- `scripts/checkRecordIds.mjs` (`ai:check-ids`)
+- `scripts/generateProductOverview.mjs` (`ai:product` — page intent is in `docs/AI_PROJECT_INDEX.md` and product intent in `docs/PRODUCT.md`)
+- `scripts/help.mjs` (`help`)
+- `.githooks/pre-commit` (`prepare`)
+
+**Safe removal order:** an existing app's `.githooks/pre-commit` runs `scripts/checkRecordIds.mjs` and `scripts/lintInvariants.mjs` under `set -e`. Deleting those scripts while leaving the hook active breaks every commit. Remove `.githooks/pre-commit`, the `prepare` script in `package.json`, and the retired scripts in the same change, then run `git config --unset core.hooksPath` in existing clones if the app keeps no git hooks of its own. If your app wants to keep any of these checks, simply keep the script (and its hook entry if used); the app then owns it.
 
 ## Preserve ownership
 

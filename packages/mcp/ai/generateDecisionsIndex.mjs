@@ -1,4 +1,4 @@
-// scripts/generateDecisionsIndex.mjs
+// packages/mcp/ai/generateDecisionsIndex.mjs
 //
 // Regenerates docs/AI_DECISIONS_INDEX.md — the AI's queryable map of the
 // project's DURABLE decisions ("why is it this way / why not Y"). This is the
@@ -15,33 +15,19 @@
 // Source of truth: docs/decisions/NNNN-slug.md (one ADR per file, frontmatter +
 // narrative). The template seed (0000-template.md) is skipped.
 //
-// Pure-Node ESM. No framework imports — runs in pre-commit context before any
-// TS build step. Deterministic (no timestamps) so a no-op commit leaves the
-// output byte-identical. Inline safe/safeSync helpers mirror the pattern from
+// Pure-Node ESM. No framework imports — runs without any TS build step.
+// Deterministic (no timestamps) so a no-op run leaves the output
+// byte-identical. Inline safe helper mirrors the pattern from
 // generateProjectIndex.mjs / generateAiCapabilities.mjs.
-//
-// KEEP IN SYNC with packages/create-luckystack-app/template/scripts/
-// generateDecisionsIndex.mjs (byte-for-byte duplicate ships to consumers).
 
-import { promises as fs } from "node:fs";
+import { promises as fs, existsSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
-const DECISIONS_DIR = path.join(REPO_ROOT, "docs", "decisions");
-const OUTPUT_FILE = path.join(REPO_ROOT, "docs", "AI_DECISIONS_INDEX.md");
 
 const safe = async (promise) => {
   try { return [null, await promise]; } catch (error) { return [error, null]; }
 };
 
-const safeSync = (fn) => {
-  try { return [null, fn()]; } catch (error) { return [error, null]; }
-};
-
 const toPosix = (p) => p.replaceAll("\\", "/");
-const relFromRepo = (abs) => toPosix(path.relative(REPO_ROOT, abs));
 
 // ---------------------------------------------------------------------------
 // Frontmatter parsing — a deliberately tiny YAML subset (key: value, and
@@ -97,8 +83,9 @@ const extractSection = (src, heading) => {
 
 const DECISION_FILE_RE = /^(\d{4})-([A-Za-z0-9][A-Za-z0-9-]*)\.md$/;
 
-const scanDecisions = async () => {
-  const [readErr, entries] = await safe(fs.readdir(DECISIONS_DIR, { withFileTypes: true }));
+const scanDecisions = async (repoRoot) => {
+  const decisionsDir = path.join(repoRoot, "docs", "decisions");
+  const [readErr, entries] = await safe(fs.readdir(decisionsDir, { withFileTypes: true }));
   if (readErr) return [];
   const rows = [];
   for (const entry of entries) {
@@ -107,14 +94,14 @@ const scanDecisions = async () => {
     if (!fm) continue;
     const number = fm[1];
     if (number === "0000") continue; // template seed
-    const abs = path.join(DECISIONS_DIR, entry.name);
+    const abs = path.join(decisionsDir, entry.name);
     const [err, src] = await safe(fs.readFile(abs, "utf8"));
     if (err || src === null) continue;
     const front = parseFrontmatter(src) ?? {};
     rows.push({
       number,
       slug: fm[2],
-      file: relFromRepo(abs),
+      file: toPosix(path.relative(repoRoot, abs)),
       name: typeof front.name === "string" ? front.name : "",
       title: typeof front.title === "string" ? front.title : fm[2].replaceAll("-", " "),
       status: typeof front.status === "string" ? front.status : "accepted",
@@ -145,7 +132,7 @@ const ADR_TAG_RE = /@adr\s+(\d{1,4})/g;
 const SOURCE_ROOTS = ["src", "packages", "server", "shared", "scripts"];
 const SOURCE_EXT_RE = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
 
-const scanAdrRefs = async () => {
+const scanAdrRefs = async (repoRoot) => {
   const refs = new Map(); // padded number -> Set(relPath)
   const walk = async (dir) => {
     const [, entries] = await safe(fs.readdir(dir, { withFileTypes: true }));
@@ -162,12 +149,12 @@ const scanAdrRefs = async () => {
         for (const m of head.matchAll(ADR_TAG_RE)) {
           const padded = m[1].padStart(4, "0");
           if (!refs.has(padded)) refs.set(padded, new Set());
-          refs.get(padded).add(relFromRepo(full));
+          refs.get(padded).add(toPosix(path.relative(repoRoot, full)));
         }
       }
     }
   };
-  for (const root of SOURCE_ROOTS) await walk(path.join(REPO_ROOT, root));
+  for (const root of SOURCE_ROOTS) await walk(path.join(repoRoot, root));
   // Materialise to sorted arrays for deterministic output.
   const out = new Map();
   for (const [num, set] of [...refs.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
@@ -189,23 +176,33 @@ const STATUS_BADGE = {
   deprecated: "🔴 deprecated",
 };
 
-const buildDocument = (rows, refs) => {
+//? The protocol lives at `docs/DECISION_MEMORY_PROTOCOL.md` in the framework
+//? repo and at `docs/luckystack/DECISION_MEMORY_PROTOCOL.md` in a scaffolded
+//? project. Probing keeps the rendered link valid in both without a second copy.
+const protocolPath = (repoRoot) => (
+  existsSync(path.join(repoRoot, "docs", "DECISION_MEMORY_PROTOCOL.md"))
+    ? "docs/DECISION_MEMORY_PROTOCOL.md"
+    : "docs/luckystack/DECISION_MEMORY_PROTOCOL.md"
+);
+
+const buildDocument = (repoRoot, rows, refs) => {
+  const protocol = protocolPath(repoRoot);
   const parts = [];
   parts.push("# Decision Index");
   parts.push("");
-  parts.push("> Auto-generated by `scripts/generateDecisionsIndex.mjs` — regenerate via `npm run ai:decisions`.");
+  parts.push("> Auto-generated by `luckystack-ai decisions` (`@luckystack/mcp`) — regenerate via `npm run ai:decisions`.");
   parts.push("> Hand edits will be overwritten — edit the decision files in `docs/decisions/` instead.");
   parts.push(">");
   parts.push("> The committed, team-shareable record of **why** this project is the way it is (and why");
   parts.push("> rejected alternatives were rejected). Read this at session start; open a decision file for");
   parts.push("> the full Context / Decision / Rejected-alternatives / Consequences. Distinct from");
   parts.push("> `branch-logs/` (what happened, per-prompt) and project rules in the root `AGENTS.md`.");
-  parts.push("> The AI records decisions automatically during sessions. See `docs/DECISION_MEMORY_PROTOCOL.md`.");
+  parts.push(`> The AI records decisions automatically during sessions. See \`${protocol}\`.`);
   parts.push("");
   parts.push(`## Decisions (${rows.length})`);
   parts.push("");
   if (rows.length === 0) {
-    parts.push("_(none yet — the AI records the first durable decision automatically when one is made. See `docs/decisions/0000-template.md` + `docs/DECISION_MEMORY_PROTOCOL.md`.)_");
+    parts.push(`_(none yet — the AI records the first durable decision automatically when one is made. See \`docs/decisions/0000-template.md\` + \`${protocol}\`.)_`);
     parts.push("");
     return parts.join("\n");
   }
@@ -283,26 +280,22 @@ const renderTable = (header, rows) => {
 // Entrypoint
 // ---------------------------------------------------------------------------
 
-const main = async () => {
-  const rows = await scanDecisions();
-  const refs = await scanAdrRefs();
-  const document = buildDocument(rows, refs);
+export const run = async (repoRoot = process.cwd()) => {
+  const outputFile = path.join(repoRoot, "docs", "AI_DECISIONS_INDEX.md");
+  const rows = await scanDecisions(repoRoot);
+  const refs = await scanAdrRefs(repoRoot);
+  const document = buildDocument(repoRoot, rows, refs);
 
-  const [mkErr] = await safe(fs.mkdir(path.dirname(OUTPUT_FILE), { recursive: true }));
+  const [mkErr] = await safe(fs.mkdir(path.dirname(outputFile), { recursive: true }));
   if (mkErr) {
     console.error(`[ai:decisions] failed to ensure docs directory: ${mkErr.message}`);
-    process.exit(1);
+    return 1;
   }
-  const [writeErr] = await safe(fs.writeFile(OUTPUT_FILE, document, "utf8"));
+  const [writeErr] = await safe(fs.writeFile(outputFile, document, "utf8"));
   if (writeErr) {
-    console.error(`[ai:decisions] failed to write ${OUTPUT_FILE}: ${writeErr.message}`);
-    process.exit(1);
+    console.error(`[ai:decisions] failed to write ${outputFile}: ${writeErr.message}`);
+    return 1;
   }
-  console.log(`[ai:decisions] generated ${relFromRepo(OUTPUT_FILE)} (${rows.length} decision${rows.length === 1 ? "" : "s"})`);
+  console.log(`[ai:decisions] generated ${toPosix(path.relative(repoRoot, outputFile))} (${rows.length} decision${rows.length === 1 ? "" : "s"})`);
+  return 0;
 };
-
-const [runErr] = await safe(main());
-if (runErr) {
-  safeSync(() => console.error(`[ai:decisions] fatal: ${runErr.stack ?? runErr.message ?? runErr}`));
-  process.exit(1);
-}

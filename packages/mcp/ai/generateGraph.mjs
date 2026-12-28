@@ -1,4 +1,4 @@
-// scripts/generateGraph.mjs
+// packages/mcp/ai/generateGraph.mjs
 //
 // Regenerates docs/ai-graph.json — the project's dependency graph, so an AI can
 // answer the structural questions a flat index can't: "what (transitively)
@@ -12,9 +12,10 @@
 //   2. SYMBOL level — function-to-function `callEdges` resolved with the
 //      TypeScript TypeChecker (`symbols`, `callEdges`), so "what calls THIS
 //      function / what breaks if I change it" is answered per function, not
-//      just per file. Uses the `typescript` package directly (a consumer
-//      devDependency); the program is built from the SCANNED files so the
-//      symbol layer covers exactly the same scope as the import layer.
+//      just per file. Resolves the project's own `typescript` package (with the
+//      JavaScript compiler API; see ADR 0067); the program is built from the
+//      SCANNED files so the symbol layer covers exactly the same scope as the
+//      import layer.
 //
 // SCOPE: every project root that holds first-party code (src/, server/,
 // shared/, functions/, luckystack/) plus the root-level config files. Node ids
@@ -34,34 +35,26 @@
 // type file and are intentionally skipped; dynamic `import()`, calls via
 // interface/abstract types, and deeply-aliased re-exports may be missed. Calls
 // outside any named scope attribute to a per-file `<module>` caller. The symbol
-// pass degrades gracefully to import-level only if the program can't be built,
-// or is skipped above SYMBOL_FILE_CAP IN-PROJECT files (declaration files from
-// node_modules are NOT counted — counting them made the pass skip itself on
-// every non-trivial project, silently). Spec: docs/decisions/0002 + 0004 + 0006.
+// pass degrades gracefully to import-level only if `typescript` is absent or
+// lacks the JS API, if the program can't be built, or above SYMBOL_FILE_CAP
+// IN-PROJECT files (declaration files from node_modules are NOT counted —
+// counting them made the pass skip itself on every non-trivial project,
+// silently). Spec: docs/decisions/0002 + 0004 + 0006.
 //
 // Deterministic: sorted keys, POSIX paths, NO timestamps and NO commit SHA.
 // The artifact is a local cache (gitignored), rebuilt by `npm run ai:refresh`
-// and by `postinstall`.
-//
-// KEEP IN SYNC with packages/create-luckystack-app/template/scripts/
-// generateGraph.mjs (byte-for-byte duplicate ships to consumers).
+// and in the background on MCP server boot.
 
-import { promises as fs } from "node:fs";
+import { promises as fs, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import ts from "typescript";
 
-const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
-const OUTPUT_FILE = path.join(REPO_ROOT, "docs", "ai-graph.json");
-
-//? First-party roots, in the order they appear in a node id. A root that does
-//? not exist in this project is skipped, so the same list serves the framework
-//? repo and every scaffold variant.
-const GRAPH_ROOT_DIRS = ["src", "server", "shared", "functions", "luckystack"];
-//? Root-level single files that are real graph nodes (config.ts is routinely
-//? the heaviest node in a project).
-const GRAPH_ROOT_FILES = ["config.ts", "config.ports.ts", "deploy.config.ts", "services.config.ts"];
+//? Shared source of truth with `packages/mcp/src/artifacts.ts`. First-party
+//? roots in node-id order plus root-level single files (config.ts is routinely
+//? the heaviest node in a project); a root absent from a project is skipped.
+const GRAPH_ROOTS = JSON.parse(readFileSync(new URL("./graphRoots.json", import.meta.url), "utf8"));
+const GRAPH_ROOT_DIRS = GRAPH_ROOTS.dirs;
+const GRAPH_ROOT_FILES = GRAPH_ROOTS.files;
 
 const GOD_NODE_LIMIT = 25; // top-N most-depended-upon files surfaced explicitly
 const SYMBOL_FILE_CAP = 2500; // skip the TS-compiler pass above this many IN-PROJECT files
@@ -74,7 +67,6 @@ const safeSync = (fn) => {
 };
 
 const toPosix = (p) => p.replaceAll("\\", "/");
-const relFromRepo = (abs) => toPosix(path.relative(REPO_ROOT, abs));
 
 const walkFiles = async (rootDir, predicate) => {
   const out = [];
@@ -182,16 +174,39 @@ const resolveTarget = (importerRel, spec, fileSet) => {
 // Symbol-level call graph (TypeScript TypeChecker)
 // ---------------------------------------------------------------------------
 
+//? Resolve `typescript` from the target project root rather than from
+//? `@luckystack/mcp`'s own node_modules so the consumer's TypeScript 6 JS API
+//? is used (TypeScript 7 has no JS compiler API; see ADR 0067).
+const loadProjectTypeScript = (repoRoot) => {
+  const projectRequire = createRequire(path.join(repoRoot, "package.json"));
+  const [err, ts] = safeSync(() => projectRequire("typescript"));
+  if (err || !ts) {
+    console.error(
+      `[ai:graph] symbol pass skipped: could not resolve \`typescript\` from ${repoRoot}. `
+      + "Install TypeScript with the JavaScript compiler API (e.g. `typescript` aliased to `@typescript/typescript6`, see ADR 0067) to enable symbol call edges (import-level graph still emitted).",
+    );
+    return null;
+  }
+  if (typeof ts.createProgram !== "function" || typeof ts.findConfigFile !== "function") {
+    console.error(
+      `[ai:graph] symbol pass skipped: resolved \`typescript\` in ${repoRoot} does not expose the JavaScript compiler API (createProgram). `
+      + "TypeScript 7 has no JS API; keep `typescript` aliased to TypeScript 6 for compiler-API tools (import-level graph still emitted).",
+    );
+    return null;
+  }
+  return ts;
+};
+
 // Build a ts.Program over the files WE scanned, using the compilerOptions from
 // tsconfig.json (fallback tsconfig.server.json). Taking the root files from the
 // scan instead of the tsconfig `include` keeps the symbol layer's scope exactly
 // equal to the import layer's — a consumer's tsconfig.server.json only includes
 // server-side src/ paths, which would silently halve the symbol coverage.
 // Returns null on any failure so the import-level graph still ships.
-const buildProgram = (absFiles) => {
+const buildProgram = (ts, repoRoot, absFiles) => {
   const configPath =
-    ts.findConfigFile(REPO_ROOT, ts.sys.fileExists, "tsconfig.json") ??
-    ts.findConfigFile(REPO_ROOT, ts.sys.fileExists, "tsconfig.server.json");
+    ts.findConfigFile(repoRoot, ts.sys.fileExists, "tsconfig.json") ??
+    ts.findConfigFile(repoRoot, ts.sys.fileExists, "tsconfig.server.json");
   if (!configPath) return null;
   const read = ts.readConfigFile(configPath, ts.sys.readFile);
   if (read.error) return null;
@@ -202,8 +217,8 @@ const buildProgram = (absFiles) => {
 
 // A source file's path as a repo-relative node id, or null if it lives outside
 // the repo (node_modules) or is a generated/declaration file.
-const projectIdOf = (fileName) => {
-  const rel = toPosix(path.relative(REPO_ROOT, fileName));
+const projectIdOf = (repoRoot, fileName) => {
+  const rel = toPosix(path.relative(repoRoot, fileName));
   if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
   if (rel.includes("node_modules/") || rel.endsWith(".d.ts") || rel.includes(".generated.")) return null;
   return rel;
@@ -215,7 +230,7 @@ const projectIdOf = (fileName) => {
 // outside any named scope attribute to a synthetic `<module>` caller per file,
 // so coverage is complete (every resolvable call edge is recorded, attributed
 // to the nearest enclosing name).
-const namedScopeOf = (node) => {
+const namedScopeOf = (ts, node) => {
   if (ts.isFunctionDeclaration(node) && node.name) return { name: node.name.text, kind: "function" };
   if ((ts.isMethodDeclaration(node) || ts.isFunctionExpression(node)) && node.name && ts.isIdentifier(node.name)) {
     return { name: node.name.text, kind: "method" };
@@ -232,7 +247,7 @@ const namedScopeOf = (node) => {
 };
 
 // Resolve a call/new callee expression to its declared { file, name }, or null.
-const resolveCallee = (expr, checker) => {
+const resolveCallee = (ts, expr, checker) => {
   let sym = checker.getSymbolAtLocation(expr);
   if (!sym && ts.isPropertyAccessExpression(expr)) sym = checker.getSymbolAtLocation(expr.name);
   if (!sym) return null;
@@ -244,16 +259,18 @@ const resolveCallee = (expr, checker) => {
   return { file: decl.getSourceFile().fileName, name: sym.getName() };
 };
 
-const collectSymbolGraph = (fileSet, absFiles) => {
+const collectSymbolGraph = (repoRoot, fileSet, absFiles) => {
+  const ts = loadProjectTypeScript(repoRoot);
+  if (!ts) return null;
   let program;
-  try { program = buildProgram(absFiles); } catch { return null; }
+  try { program = buildProgram(ts, repoRoot, absFiles); } catch { return null; }
   if (!program) return null;
   //? Count IN-PROJECT files only. `program.getSourceFiles()` also returns every
   //? .d.ts the compiler pulled in from node_modules — thousands before a single
   //? line of project code — so comparing that total against the cap made the
   //? pass skip itself on every real project, reporting `symbols: 0` as if the
   //? project simply had none.
-  const projectFileCount = program.getSourceFiles().filter((sf) => projectIdOf(sf.fileName) !== null).length;
+  const projectFileCount = program.getSourceFiles().filter((sf) => projectIdOf(repoRoot, sf.fileName) !== null).length;
   if (projectFileCount > SYMBOL_FILE_CAP) {
     console.error(`[ai:graph] symbol pass skipped: ${projectFileCount} in-project files > cap ${SYMBOL_FILE_CAP} (import-level graph still emitted).`);
     return null;
@@ -270,16 +287,16 @@ const collectSymbolGraph = (fileSet, absFiles) => {
 
   for (const sf of program.getSourceFiles()) {
     if (sf.isDeclarationFile) continue;
-    const callerFile = projectIdOf(sf.fileName);
+    const callerFile = projectIdOf(repoRoot, sf.fileName);
     if (!callerFile || !fileSet.has(callerFile)) continue;
     // Single recursive walk tracking the nearest enclosing named scope; a call
     // outside any named scope attributes to a synthetic `<module>` caller, so
     // every resolvable in-project call edge is captured.
     const walk = (node, callerId) => {
       if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
-        const target = resolveCallee(node.expression, checker);
+        const target = resolveCallee(ts, node.expression, checker);
         if (target) {
-          const calleeFile = projectIdOf(target.file);
+          const calleeFile = projectIdOf(repoRoot, target.file);
           if (calleeFile && fileSet.has(calleeFile)) {
             const calleeId = addSymbol(calleeFile, target.name, "fn");
             //? Join edge endpoints with `\n` (not a raw space): a src id is
@@ -290,7 +307,7 @@ const collectSymbolGraph = (fileSet, absFiles) => {
           }
         }
       }
-      const named = namedScopeOf(node);
+      const named = namedScopeOf(ts, node);
       const childCaller = named ? addSymbol(callerFile, named.name, named.kind) : callerId;
       ts.forEachChild(node, (c) => walk(c, childCaller));
     };
@@ -315,23 +332,23 @@ const collectSymbolGraph = (fileSet, absFiles) => {
 
 //? Every first-party file, absolute, deduped and sorted. A root that this
 //? project doesn't have contributes nothing.
-const collectSourceFiles = async () => {
+const collectSourceFiles = async (repoRoot) => {
   const found = [];
   for (const dir of GRAPH_ROOT_DIRS) {
-    found.push(...await walkFiles(path.join(REPO_ROOT, dir), (name) => isSource(name)));
+    found.push(...await walkFiles(path.join(repoRoot, dir), (name) => isSource(name)));
   }
   for (const file of GRAPH_ROOT_FILES) {
-    const abs = path.join(REPO_ROOT, file);
+    const abs = path.join(repoRoot, file);
     const [err, stat] = await safe(fs.stat(abs));
     if (!err && stat.isFile()) found.push(abs);
   }
   return [...new Set(found)].sort();
 };
 
-const build = async () => {
-  const absFiles = await collectSourceFiles();
+const build = async (repoRoot) => {
+  const absFiles = await collectSourceFiles(repoRoot);
   const nodes = absFiles.map((abs) => {
-    const rel = relFromRepo(abs);
+    const rel = toPosix(path.relative(repoRoot, abs));
     return { id: rel, kind: classify(rel, path.basename(abs)), route: routeOf(rel) };
   }).sort((a, b) => a.id.localeCompare(b.id));
   const fileSet = new Set(nodes.map((n) => n.id));
@@ -343,7 +360,7 @@ const build = async () => {
   for (const id of fileSet) { forward.set(id, new Set()); reverse.set(id, new Set()); }
 
   for (const abs of absFiles) {
-    const importerRel = relFromRepo(abs);
+    const importerRel = toPosix(path.relative(repoRoot, abs));
     const src = await readTextFile(abs);
     if (src === null) continue;
     for (const spec of extractImportSources(src)) {
@@ -389,7 +406,7 @@ const build = async () => {
     .slice(0, GOD_NODE_LIMIT);
 
   // Layer 2: symbol-level call graph (degrades to null on compiler failure / cap).
-  const symbolGraph = collectSymbolGraph(fileSet, absFiles);
+  const symbolGraph = collectSymbolGraph(repoRoot, fileSet, absFiles);
 
   return {
     version: 3,
@@ -409,21 +426,17 @@ const build = async () => {
   };
 };
 
-const main = async () => {
-  const graph = await build();
+export const run = async (repoRoot = process.cwd()) => {
+  const outputFile = path.join(repoRoot, "docs", "ai-graph.json");
+  const graph = await build(repoRoot);
   // Stable 2-space JSON. Object key order is deterministic (we control it).
   const json = `${JSON.stringify(graph, null, 2)}\n`;
 
-  const [mkErr] = await safe(fs.mkdir(path.dirname(OUTPUT_FILE), { recursive: true }));
-  if (mkErr) { console.error(`[ai:graph] failed to ensure docs directory: ${mkErr.message}`); process.exit(1); }
-  const [writeErr] = await safe(fs.writeFile(OUTPUT_FILE, json, "utf8"));
-  if (writeErr) { console.error(`[ai:graph] failed to write ${OUTPUT_FILE}: ${writeErr.message}`); process.exit(1); }
+  const [mkErr] = await safe(fs.mkdir(path.dirname(outputFile), { recursive: true }));
+  if (mkErr) { console.error(`[ai:graph] failed to ensure docs directory: ${mkErr.message}`); return 1; }
+  const [writeErr] = await safe(fs.writeFile(outputFile, json, "utf8"));
+  if (writeErr) { console.error(`[ai:graph] failed to write ${outputFile}: ${writeErr.message}`); return 1; }
 
-  console.log(`[ai:graph] generated ${relFromRepo(OUTPUT_FILE)} (${graph.counts.nodes} files, ${graph.counts.edges} import-edges, ${graph.counts.symbols} symbols, ${graph.counts.callEdges} call-edges, ${graph.godNodes.length} god-nodes)`);
+  console.log(`[ai:graph] generated ${toPosix(path.relative(repoRoot, outputFile))} (${graph.counts.nodes} files, ${graph.counts.edges} import-edges, ${graph.counts.symbols} symbols, ${graph.counts.callEdges} call-edges, ${graph.godNodes.length} god-nodes)`);
+  return 0;
 };
-
-const [runErr] = await safe(main());
-if (runErr) {
-  safeSync(() => console.error(`[ai:graph] fatal: ${runErr.stack ?? runErr.message ?? runErr}`));
-  process.exit(1);
-}

@@ -5,6 +5,19 @@ All notable changes to `@luckystack/mcp` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.23.0] - 2026-12-29
+
+### Added
+
+- **`luckystack-ai` CLI bin** (`refresh [--if-missing]`, `capabilities`, `project-index`, `decisions`, `lessons`, `graph`, `doc-staleness`): plain Node ESM generators shipped under `ai/` with zero MCP SDK dependency, running against `process.cwd()`.
+- **Background `refresh --if-missing` on MCP server boot**: populates absent AI-context caches in the background without writing to stdout or failing server startup (replaces the removed consumer `postinstall` hook).
+
+### Fixed
+
+- **`project-index` renders dynamic route folder segments** (`[id]` → `:id`, `[[id]]` → `:id?`) instead of raw bracketed folder names.
+- **`capabilities` parses `Functions`, `_ProjectApiTypeMap`, and `_ProjectSyncTypeMap` with balanced braces**, fixing missed multi-line/nested function types and single-quoted generated route maps.
+- **`graph` resolves `typescript` from the project root** (requiring the JavaScript compiler API; ADR 0067) with a clear diagnostic when absent, and shares one source-root list (`ai/graphRoots.json`) with `artifacts.ts`.
+
 ## [0.15.0] - 2026-10-19
 
 ### Fixed

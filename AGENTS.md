@@ -40,7 +40,9 @@ This repository also contains a reference app used to exercise the framework; it
     - During implementation, run the narrowest test/typecheck that can expose the changed contract.
     - Before declaring a feature complete or committing it, run `npm run verify` (lint, typecheck, build and unit tests in parallel within one thread budget; cap it with `LUCKYSTACK_MAX_THREADS` on a shared machine). Report actual failures and skipped stages; never label a skipped check successful.
     - Documentation-only changes need no compilation while iterating. Delivery/generator changes do need tests, including the consumer boundary.
+<!-- framework-only -->
     - `npm run ai:lint` is report-only unless opted into blocking. Fix a finding or explain a deliberate exception with the supported `luckystack-allow` comment; do not weaken tests to get green.
+<!-- /framework-only -->
 12. Before adding helpers, components, routes or cross-cutting capabilities, query the existing surfaces.
     - Use `get_capability` and `find_route`; use generated indexes as a searched fallback when tools are unavailable.
     - Check `docs/PACKAGE_OVERVIEW.md` before hand-rolling a capability an optional package could own. Propose an uninstalled package and wait for approval rather than implementing its job twice.
@@ -77,7 +79,7 @@ This repository also contains a reference app used to exercise the framework; it
 25. Before staffing multiple agents, read `docs/AGENT_TEAM_PLAYBOOK.md`. Define ownership, isolation, acceptance evidence and a stop condition. The parent owns integration and final judgment.
 26. Use the repository's save-handoff command/skill for durable handoffs; do not invent a second handoff format.
 27. Keep changes surgical. Every changed line must trace to the user's request. Clean up only imports/variables orphaned by your change; report unrelated dead code instead of deleting it.
-28. Start with the current branch log, then `docs/PROJECT_CONTEXT.md` if present, `config.ts`, `.env` and the generated product overview. If the branch log is empty, label any previous branch context as unverified before using it. Read local rules if present, but not local secrets.
+28. Start with the current branch log, then `docs/PROJECT_CONTEXT.md` if present, `config.ts`, `.env` and `docs/PRODUCT.md` if present. If the branch log is empty, label any previous branch context as unverified before using it. Read local rules if present, but not local secrets.
 
 ## Query context; do not read every index
 
@@ -110,7 +112,10 @@ Sparring is write-free. During implementation keep a short in-session capture bu
 
 - Capture is autonomous once the bar is met, not a permission prompt. Discussed-but-unselected options are not separate artifacts.
 - Existing changelogs, branch logs, accepted decisions and lessons are history, not current implementation references. Preserve their substance; supersede changed decisions instead of rewriting them.
-- Record numbers are identities. Never shift published numbers or reuse them. Run `npm run ai:check-ids -- --backrefs` when records change.
+- Record numbers are identities. Never shift published numbers or reuse them.
+<!-- framework-only -->
+  Run `npm run ai:check-ids -- --backrefs` when records change.
+<!-- /framework-only -->
 - Do not remove an unresolved finding while cleaning docs. Update its status only with evidence and maintain its ledger/index.
 - Every branch-log append requires the corresponding `branch-logs/INDEX.md` update.
 - Report captured layers in one closing line.

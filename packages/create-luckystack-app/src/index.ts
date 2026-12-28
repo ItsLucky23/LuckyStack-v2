@@ -296,12 +296,12 @@ interface ScaffoldChoices {
   /** Install @luckystack/cron (leader-elected recurring jobs). Dependency-only, self-wires at boot; register jobs in `luckystack/cron/*.ts`. Opt-in; off by default. */
   cron: boolean;
   /**
-   * Scaffold the app's `AGENTS.md` and copy LuckyStack's AI dev-context (the
+   * Scaffold the app's `AGENTS.md`, copy LuckyStack's AI dev-context (the
    * `docs/luckystack/` deep-dives, `skills/`, `.claude/commands/`, the
-   * `branch-logs/` protocol) AND install a pre-commit git hook that CHECKS the
-   * record layers (it writes nothing — the generated artifacts are gitignored
-   * and rebuilt by `npm run ai:refresh` / `postinstall`). Off = a clean project
-   * with no AI tooling.
+   * `branch-logs/` protocol), and wire `@luckystack/mcp` + the `ai:*` scripts
+   * (`luckystack-ai`). The generated artifacts are gitignored and rebuilt by
+   * `npm run ai:refresh` or in the background when `@luckystack/mcp` starts.
+   * Off = a clean project with no AI tooling.
    */
   aiInstructions: boolean;
   /**
@@ -1081,15 +1081,14 @@ const runPrompts = async (presets: Record<string, string | string[]> = {}): Prom
     },
     {
       key: 'aiInstructions', type: 'select', label: 'Include LuckyStack AI dev instructions?',
-      description: 'AGENTS.md + docs + git hook + the @luckystack/mcp graph server for AI agents.',
+      description: 'AGENTS.md + docs + skills + @luckystack/mcp (`luckystack-ai` generators + MCP server).',
       details: [
         'Creates the app-owned AGENTS.md and copies the framework contract to docs/luckystack/AGENTS.md,',
-        'the docs/luckystack deep-dives, skills, and a pre-commit hook that checks',
-        'ADR/lesson numbering + AGENTS.md invariants (checks only, writes nothing).',
-        'The indexes + dependency graph are a gitignored local cache, rebuilt by',
-        '`npm run ai:refresh` and by postinstall. Also registers @luckystack/mcp in',
-        '.mcp.json so AI agents can query the graph (blast_radius / who_imports).',
-        'No app-runtime weight — pure dev tooling.',
+        'the docs/luckystack deep-dives, skills, and record templates (decisions/lessons).',
+        'Adds @luckystack/mcp as a devDependency with `ai:*` scripts (`luckystack-ai`) and',
+        'registers @luckystack/mcp in .mcp.json so AI agents can query the project context.',
+        'The indexes + dependency graph are a gitignored local cache, rebuilt by `npm run ai:refresh`',
+        'and populated in the background on MCP server boot. No app-runtime weight — pure dev tooling.',
       ].join('\n'),
       options: ['Yes', 'No'], defaultValue: 'Yes',
     },
@@ -1554,11 +1553,9 @@ const CONSUMER_OWNED_DOCS = new Set([
   'decisions',
   'lessons',
   'findings',
-  'ai-product',
   'PRODUCT.md',
   'AI_DECISIONS_INDEX.md',
   'AI_LESSONS_INDEX.md',
-  'AI_PRODUCT_OVERVIEW.md',
   'AI_CAPABILITIES.md',
   'AI_PROJECT_INDEX.md',
   'ai-graph.json',
@@ -1777,69 +1774,6 @@ const runPrismaGenerate = (cwd: string): void => {
   if (result.status !== 0) {
     console.error('\n[create-luckystack-app] `npx prisma generate` failed. Run it manually after setting DATABASE_URL.');
   }
-};
-
-//? Pre-commit hook installed into the consumer project: pure-Node CHECKS only,
-//? no generators and no `git add`.
-//?
-//? It used to regenerate six artifacts and stage them. That made every commit
-//? slow, and it made the commit UNTRUE — the generators read the whole working
-//? tree, not the staging area, so a commit could carry an index derived from
-//? code that wasn't in it. The artifacts are gitignored now (see the template's
-//? .gitignore) and rebuilt by `npm run ai:refresh` / `postinstall`, so there is
-//? nothing left to keep in sync and this hook never writes to the tree.
-//?
-//? Mirrors the framework repo's own .githooks/pre-commit checks — extend both together.
-//? Wired via a `prepare` script setting `core.hooksPath` at install time (no-op
-//? when the project isn't a git repo yet — the hook activates after `git init`).
-const AI_INDEX_HOOK = `#!/bin/sh
-#? Auto-installed by create-luckystack-app. Checks only — writes nothing.
-if ! command -v node >/dev/null 2>&1; then
-  echo "[pre-commit] node not on PATH — skipping AI checks."
-  exit 0
-fi
-#? Skip gracefully before the first \`npm install\` so the very first commit on
-#? a fresh scaffold isn't hard-blocked.
-if [ ! -d node_modules ]; then
-  echo "[pre-commit] node_modules not found — skipping AI checks (run npm install first)."
-  exit 0
-fi
-set -e
-#? Blocking: a duplicate or dangling ADR/lesson number is an identity collision.
-#? Left alone it gets "fixed" by renumbering, and every reference written under
-#? the old scheme then silently points at a real but WRONG record.
-echo "[pre-commit] Checking record-id identity (ADRs + lessons)..."
-node scripts/checkRecordIds.mjs
-#? Report-only by default; rules opt into blocking via luckystack.invariants.json.
-echo "[pre-commit] Checking AGENTS.md invariants on staged changes..."
-node scripts/lintInvariants.mjs
-echo "[pre-commit] Checking hand-written doc staleness (report-only)..."
-node scripts/checkDocStaleness.mjs || true
-`;
-
-const installAiIndexHook = (targetDir: string): void => {
-  const hooksDir = path.join(targetDir, '.githooks');
-  fs.mkdirSync(hooksDir, { recursive: true });
-  const hookPath = path.join(hooksDir, 'pre-commit');
-  fs.writeFileSync(hookPath, AI_INDEX_HOOK);
-  //? rwxr-xr-x so git can execute it on POSIX. No-op semantics on Windows.
-  fs.chmodSync(hookPath, 0o755);
-
-  //? Add a `prepare` script that points git at .githooks on install. Wrapped so
-  //? it never fails the install when the directory isn't a git repo yet.
-  const pkgPath = path.join(targetDir, 'package.json');
-  if (!fs.existsSync(pkgPath)) return;
-  let pkg: { name?: string; scripts?: Record<string, string | undefined> };
-  try {
-    pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as typeof pkg;
-    if (typeof pkg.name !== 'string') throw new TypeError('package.json missing name field');
-  } catch {
-    console.warn(`[create-luckystack-app] Could not parse ${pkgPath} — skipping prepare script injection.`);
-    return;
-  }
-  pkg.scripts ??= {};
-  pkg.scripts.prepare ??= "node -e \"try{require('child_process').execSync('git config core.hooksPath .githooks',{stdio:'ignore'})}catch{}\"";
-  fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
 };
 
 //? Add the npm deps the SELECTED monitoring + email providers need, so the chosen
@@ -2703,17 +2637,31 @@ export const wireRouter = (targetDir: string, luckystackVersion: string): void =
   ]);
 };
 
-//? Wire @luckystack/mcp (the project graph MCP server) when AI dev-context is on:
-//? add it as a devDep + register it in `.mcp.json` so an AI client (Claude Code)
-//? can query the dependency graph (blast_radius / who_imports / who_calls /
-//? god_nodes) over THIS project. Reads docs/ai-graph.json (kept fresh by the
-//? pre-commit hook). Additive — merges into any existing .mcp.json.
+const AI_SCRIPTS: Record<string, string> = {
+  'ai:refresh': 'luckystack-ai refresh',
+  'ai:capabilities': 'luckystack-ai capabilities',
+  'ai:project-index': 'luckystack-ai project-index',
+  'ai:decisions': 'luckystack-ai decisions',
+  'ai:lessons': 'luckystack-ai lessons',
+  'ai:graph': 'luckystack-ai graph',
+  'ai:doc-staleness': 'luckystack-ai doc-staleness',
+  'ai:eval': 'node eval/scoreEval.mjs',
+};
+
+//? Wire @luckystack/mcp + `ai:*` commands when AI dev-context is on:
+//? add `@luckystack/mcp` as a devDep, add the `ai:*` npm scripts backed by
+//? `luckystack-ai`, and register the server in `.mcp.json` (additive).
 const wireGraphMcp = (targetDir: string, luckystackVersion: string): void => {
   const pkgPath = path.join(targetDir, 'package.json');
   if (fs.existsSync(pkgPath)) {
     try {
-      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { name?: string; devDependencies?: Record<string, string> };
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as {
+        name?: string;
+        scripts?: Record<string, string>;
+        devDependencies?: Record<string, string>;
+      };
       if (typeof pkg.name !== 'string') throw new TypeError('package.json missing name field');
+      pkg.scripts = { ...pkg.scripts, ...AI_SCRIPTS };
       pkg.devDependencies = { ...pkg.devDependencies, '@luckystack/mcp': `^${luckystackVersion}` };
       fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
     } catch {
@@ -2724,6 +2672,15 @@ const wireGraphMcp = (targetDir: string, luckystackVersion: string): void => {
     const servers = (data.mcpServers ??= {}) as Record<string, unknown>;
     servers.luckystack ??= { type: 'stdio', command: 'npx', args: [`@luckystack/mcp@^${luckystackVersion}`] };
   });
+};
+
+//? Remove AI-context-only files when `aiInstructions` is off so the project
+//? ships clean without dangling eval/config/record templates.
+const pruneAiTooling = (targetDir: string): void => {
+  removeScaffoldPath(targetDir, 'eval');
+  removeScaffoldPath(targetDir, 'luckystack.ai.json');
+  removeScaffoldPath(targetDir, 'docs/decisions');
+  removeScaffoldPath(targetDir, 'docs/lessons');
 };
 
 //? Remove the docs-ui API explorer page when docs-ui was NOT chosen. The template
@@ -3645,9 +3602,7 @@ const FRAMEWORK_OWN_RECORDS = [
   'AI_PROJECT_INDEX.md',
   'AI_DECISIONS_INDEX.md',
   'AI_LESSONS_INDEX.md',
-  'AI_PRODUCT_OVERVIEW.md',
   'ai-graph.json',
-  'ai-product',
   'PRODUCT.md',
   'ROADMAP.md',
   'decisions',
@@ -3671,9 +3626,8 @@ Keep uncommitted local rules in \`AGENTS.local.md\`.
 `;
 
 //? Copy the framework AI docs (docs/luckystack/, skills/, .claude/commands/,
-//? branch-logs/README.md) into the scaffold, install the pre-commit AI-index hook,
-//? and wire the @luckystack/mcp server into .mcp.json. No-op when `aiInstructions`
-//? is off — callers gate on that before invoking.
+//? branch-logs/README.md) into the scaffold and wire the @luckystack/mcp server
+//? into .mcp.json. No-op when `aiInstructions` is off — callers gate on that.
 export const copyAiDocs = (
   targetDir: string,
   vars: Record<string, string>,
@@ -3758,14 +3712,10 @@ export const copyAiDocs = (
   //? The CONVENTIONS stay — every protocol and ARCHITECTURE_* doc is copied.
   stripFrameworkOwnRecords(path.join(targetDir, 'docs', 'luckystack'));
 
-  installAiIndexHook(targetDir);
-
-  //? Wire the @luckystack/mcp server into .mcp.json so the consumer's Claude
-  //? Code can QUERY the committed AI context (decisions, dependency graph,
-  //? routes, runbooks, capabilities) instead of loading whole files. Run via
-  //? npx — no app dependency. Additive (mergeJsonFile + ??=), so it coexists
-  //? as a SEPARATE entry alongside the playwright/chrome-devtools browser MCP
-  //? servers that wireAiBrowserTooling adds (they are not merged into one).
+  //? Wire the @luckystack/mcp server into .mcp.json so the consumer's AI client
+  //? can query the local AI context (decisions, dependency graph, routes,
+  //? capabilities) instead of loading whole files. Additive (mergeJsonFile + ??=),
+  //? so it coexists alongside any browser MCP servers that wireAiBrowserTooling adds.
   mergeJsonFile(path.join(targetDir, '.mcp.json'), (data) => {
     const servers = (data.mcpServers ??= {}) as Record<string, unknown>;
     //? Pin to a minor range matching the scaffold's own @luckystack/* version
@@ -3774,7 +3724,7 @@ export const copyAiDocs = (
   });
 
   if (copiedCount > 0) {
-    console.log(`Framework AI documentation copied (${copiedCount} source(s) merged into target) + pre-commit AI-index hook + @luckystack/mcp server installed.`);
+    console.log(`Framework AI documentation copied (${copiedCount} source(s) merged into target) + @luckystack/mcp configured.`);
   }
 };
 
@@ -3844,7 +3794,7 @@ Choices:
   router:      ${choices.router ? 'installed' : 'skipped'}
   cron:        ${choices.cron ? 'installed' : 'skipped'}
   package-mgr: ${choices.packageManager}
-  ai-docs:     ${choices.aiInstructions ? 'included (+ pre-commit AI-index hook)' : 'skipped'}
+  ai-docs:     ${choices.aiInstructions ? 'included (+ @luckystack/mcp)' : 'skipped'}
   ai-browser:  ${choices.aiBrowserTooling}
 
 Next steps:
@@ -3932,14 +3882,13 @@ const main = async (): Promise<void> => {
     wirePackageManager(targetDir, choices);
 
     //? AI dev-context is opt-in (the `aiInstructions` choice). When enabled we copy
-    //? the framework's AI docs so the consumer's AI agents inherit full context,
-    //? and install a pre-commit hook that CHECKS the record layers (never writes).
-    //? When disabled the project ships clean — no AGENTS.md, no docs/luckystack, no hook.
+    //? the framework's AI docs and wire `@luckystack/mcp` + the `ai:*` commands.
+    //? When disabled we also prune the template's AI-only files so the project ships clean.
     if (choices.aiInstructions) {
       copyAiDocs(targetDir, vars, luckystackVersion);
-      //? Register the @luckystack/mcp graph server in .mcp.json so AI agents can
-      //? query this project's dependency graph. Rides on the AI dev-context choice.
       wireGraphMcp(targetDir, luckystackVersion);
+    } else {
+      pruneAiTooling(targetDir);
     }
 
     //? AI browser-testing tooling (agent-browser CLI + optional MCP servers).

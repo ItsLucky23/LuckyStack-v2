@@ -1,6 +1,6 @@
 {
   "name": "@luckystack/mcp",
-  "version": "0.22.0",
+  "version": "0.23.0",
   "private": false,
   "publishConfig": {
     "access": "public",
@@ -38,10 +38,12 @@
     }
   },
   "bin": {
-    "luckystack-mcp": "dist/index.js"
+    "luckystack-mcp": "dist/index.js",
+    "luckystack-ai": "ai/cli.mjs"
   },
   "files": [
     "dist",
+    "ai",
     "README.md",
     "AGENTS.md",
     "CHANGELOG.md",

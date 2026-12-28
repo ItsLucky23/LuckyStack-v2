@@ -1,4 +1,4 @@
-// scripts/generateProjectIndex.mjs
+// packages/mcp/ai/generateProjectIndex.mjs
 //
 // Regenerates docs/AI_PROJECT_INDEX.md — the AI's structural map of the
 // CONSUMER's own project code. Distinct from AI_QUICK_INDEX.md (framework
@@ -7,28 +7,14 @@
 // references between them, so AI agents can answer "what calls this?" /
 // "which routes touch this helper?" without re-walking src/ each session.
 //
-// Pure-Node ESM. No framework imports — runs in pre-commit context before
-// any TS build step. Inline safe/safeSync helpers mirror the pattern from
-// generateAiCapabilities.mjs / generateAiIndex.mjs.
-//
-// KEEP IN SYNC with packages/create-luckystack-app/template/scripts/
-// generateProjectIndex.mjs (byte-for-byte duplicate ships to consumers).
+// Pure-Node ESM. No framework imports — runs without any TS build step.
+// Inline safe helper mirrors the pattern from generateAiCapabilities.mjs.
 
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
-const SRC_DIR = path.join(REPO_ROOT, "src");
-const OUTPUT_FILE = path.join(REPO_ROOT, "docs", "AI_PROJECT_INDEX.md");
 
 const safe = async (promise) => {
   try { return [null, await promise]; } catch (error) { return [error, null]; }
-};
-
-const safeSync = (fn) => {
-  try { return [null, fn()]; } catch (error) { return [error, null]; }
 };
 
 // ---------------------------------------------------------------------------
@@ -65,8 +51,26 @@ const walkFiles = async (rootDir, predicate) => {
 };
 
 const toPosix = (p) => p.replaceAll("\\", "/");
-const relFromRepo = (abs) => toPosix(path.relative(REPO_ROOT, abs));
-const relFromSrc = (abs) => toPosix(path.relative(SRC_DIR, abs));
+
+//? Convert dynamic folder segments to React Router syntax:
+//? `[[id]]` -> `:id?` (optional), `[id]` -> `:id` (required).
+export const formatRouteSegment = (segment) => {
+  const optional = segment.match(/^\[\[([^\]]+)\]\]$/);
+  if (optional) return `:${optional[1]}?`;
+  const dynamic = segment.match(/^\[([^\]]+)\]$/);
+  if (dynamic) return `:${dynamic[1]}`;
+  return segment;
+};
+
+//? Route derived from folder, with `_<folder>` folders contributing no segment
+//? and dynamic bracket segments converted to router param syntax.
+export const routeFromPageFile = (relFromSrcPath) => {
+  const folder = path.posix.dirname(toPosix(relFromSrcPath));
+  const segments = folder === "."
+    ? []
+    : folder.split("/").filter((s) => !s.startsWith("_")).map(formatRouteSegment);
+  return segments.length === 0 ? "/" : `/${segments.join("/")}`;
+};
 
 // ---------------------------------------------------------------------------
 // Lightweight extractors — regex-based, lossy by design (no TS compiler dep).
@@ -242,14 +246,14 @@ const SYNC_CLIENT_FILE_RE = /^[A-Za-z0-9_-]+_client_v\d+\.ts$/;
 
 const isUnderSegment = (abs, segment) => toPosix(abs).includes(`/${segment}/`);
 
-const scanApiRoutes = async () => {
-  const files = await walkFiles(SRC_DIR, (name, abs) => isUnderSegment(abs, "_api") && API_FILE_RE.test(name));
+const scanApiRoutes = async (srcDir) => {
+  const files = await walkFiles(srcDir, (name, abs) => isUnderSegment(abs, "_api") && API_FILE_RE.test(name));
   const rows = [];
   for (const abs of files) {
     const src = await readTextFile(abs);
     if (src === null) continue;
     const noBlock = stripBlockComments(src);
-    const rel = relFromSrc(abs);
+    const rel = toPosix(path.relative(srcDir, abs));
     // path: [<pageSegments>/]<routeName>/<version> — the page segment is
     // OPTIONAL. `src/_api/session_v1.ts` and `logout_v1.ts` are root routes the
     // scaffold itself ships; requiring a segment dropped them from the index
@@ -276,8 +280,8 @@ const scanApiRoutes = async () => {
   return rows.sort((a, b) => a.route.localeCompare(b.route));
 };
 
-const scanSyncRoutes = async () => {
-  const files = await walkFiles(SRC_DIR, (name, abs) =>
+const scanSyncRoutes = async (srcDir) => {
+  const files = await walkFiles(srcDir, (name, abs) =>
     isUnderSegment(abs, "_sync") && (SYNC_SERVER_FILE_RE.test(name) || SYNC_CLIENT_FILE_RE.test(name)),
   );
   const byRoute = new Map();
@@ -285,7 +289,7 @@ const scanSyncRoutes = async () => {
     const src = await readTextFile(abs);
     if (src === null) continue;
     const noBlock = stripBlockComments(src);
-    const rel = relFromSrc(abs);
+    const rel = toPosix(path.relative(srcDir, abs));
     // Page segment optional — same root-route reason as scanApiRoutes.
     const m = rel.match(/^(?:(.*)\/)?_sync\/([A-Za-z0-9_-]+)_(server|client)_v(\d+)\.ts$/);
     if (!m) continue;
@@ -348,18 +352,17 @@ const extractIntent = (src) => {
   return null;
 };
 
-const scanPages = async () => {
-  const files = await walkFiles(SRC_DIR, (name) => name === "page.tsx");
+const scanPages = async (srcDir) => {
+  const files = await walkFiles(srcDir, (name) => name === "page.tsx");
   const rows = [];
   for (const abs of files) {
     const src = await readTextFile(abs);
     if (src === null) continue;
     const noBlock = stripBlockComments(src);
-    const rel = relFromSrc(abs);
+    const rel = toPosix(path.relative(srcDir, abs));
     // route: derived from folder, with `_<folder>` folders contributing no segment.
-    const folder = path.dirname(rel);
-    const segments = folder === "." ? [] : folder.split("/").filter((s) => !s.startsWith("_"));
-    const route = segments.length === 0 ? "/" : `/${segments.join("/")}`;
+    const folder = path.posix.dirname(rel);
+    const route = routeFromPageFile(rel);
     // Skip pages under a folder that begins with `_` and has no non-underscore parent
     // (invalid placement is handled by audit skills; we still show the file).
     const inReservedOnly = folder !== "." && folder.split("/").every((s) => s.startsWith("_"));
@@ -376,15 +379,15 @@ const scanPages = async () => {
   return rows.sort((a, b) => a.route.localeCompare(b.route));
 };
 
-const scanHelpersOrComponents = async (subDir, ext) => {
-  const root = path.join(SRC_DIR, subDir);
+const scanHelpersOrComponents = async (srcDir, subDir, ext) => {
+  const root = path.join(srcDir, subDir);
   if (!(await fileExists(root))) return [];
   const files = await walkFiles(root, (name) => name.endsWith(ext) && !name.endsWith(".test" + ext) && !name.endsWith(".d.ts"));
   const rows = [];
   for (const abs of files) {
     const src = await readTextFile(abs);
     if (src === null) continue;
-    const rel = relFromSrc(abs);
+    const rel = toPosix(path.relative(srcDir, abs));
     const exports = extractExports(src);
     if (exports.length === 0) continue;
     rows.push({
@@ -415,24 +418,24 @@ const buildExportLookup = (entries, marker) => {
   return lookup;
 };
 
-const resolveImportTarget = (importer, importSource) => {
+const resolveImportTarget = (srcDir, importer, importSource) => {
   // Resolve a relative import path against the importer's directory.
   // Returns the path relative to SRC_DIR (without extension), or null if
   // it's a package import / not under src/.
   if (!importSource.startsWith(".")) return null;
-  const importerDir = path.dirname(path.join(SRC_DIR, importer));
+  const importerDir = path.dirname(path.join(srcDir, importer));
   const resolvedAbs = path.normalize(path.join(importerDir, importSource));
-  const relSrc = toPosix(path.relative(SRC_DIR, resolvedAbs));
+  const relSrc = toPosix(path.relative(srcDir, resolvedAbs));
   if (relSrc.startsWith("..")) return null;
   // Strip extension if present, leave for lookup-key matching
   return relSrc.replace(/\.(tsx?|jsx?|mjs)$/, "");
 };
 
-const recordCallers = (callers, helperLookup, componentLookup) => {
+const recordCallers = (srcDir, callers, helperLookup, componentLookup) => {
   // callers = [{ importerLabel, imports }]
   for (const { importerLabel, importerRel, imports } of callers) {
     for (const imp of imports) {
-      const target = resolveImportTarget(importerRel, imp.source);
+      const target = resolveImportTarget(srcDir, importerRel, imp.source);
       if (!target) continue;
       const namesToCheck = [...imp.names];
       if (imp.defaultName) namesToCheck.push("default");
@@ -444,10 +447,10 @@ const recordCallers = (callers, helperLookup, componentLookup) => {
         else if (componentLookup.has(compKey)) componentLookup.get(compKey).callers.push(importerLabel);
         else if (imp.namespace) {
           // Namespace import — check if ANY export from that target is in our lookups
-          for (const [key, entry] of helperLookup) {
+          for (const [, entry] of helperLookup) {
             if (entry.file.replace(/\.(tsx?|jsx?|mjs)$/, "") === target) entry.callers.push(importerLabel);
           }
-          for (const [key, entry] of componentLookup) {
+          for (const [, entry] of componentLookup) {
             if (entry.file.replace(/\.(tsx?|jsx?|mjs)$/, "") === target) entry.callers.push(importerLabel);
           }
         }
@@ -575,7 +578,7 @@ const buildDocument = (data) => {
   const parts = [];
   parts.push("# Project Index");
   parts.push("");
-  parts.push("> Auto-generated by `scripts/generateProjectIndex.mjs` — regenerate via `npm run ai:project-index`.");
+  parts.push("> Auto-generated by `luckystack-ai project-index` (`@luckystack/mcp`) — regenerate via `npm run ai:project-index`.");
   parts.push("> Hand edits will be overwritten — change the generator instead.");
   parts.push(">");
   parts.push("> Covers **this project's own code** (routes, pages, helpers, components, cross-refs). For framework surfaces see `docs/AI_QUICK_INDEX.md` and per-package `node_modules/@luckystack/*/AGENTS.md`. For a flat list of every installed export see `docs/AI_CAPABILITIES.md`.");
@@ -633,13 +636,16 @@ const buildDocument = (data) => {
 // Entrypoint
 // ---------------------------------------------------------------------------
 
-const main = async () => {
+export const run = async (repoRoot = process.cwd()) => {
+  const srcDir = path.join(repoRoot, "src");
+  const outputFile = path.join(repoRoot, "docs", "AI_PROJECT_INDEX.md");
+
   const [apiRoutes, syncRoutes, pages, helpers, components] = await Promise.all([
-    scanApiRoutes(),
-    scanSyncRoutes(),
-    scanPages(),
-    scanHelpersOrComponents("_functions", ".ts"),
-    scanHelpersOrComponents("_components", ".tsx"),
+    scanApiRoutes(srcDir),
+    scanSyncRoutes(srcDir),
+    scanPages(srcDir),
+    scanHelpersOrComponents(srcDir, "_functions", ".ts"),
+    scanHelpersOrComponents(srcDir, "_components", ".tsx"),
   ]);
 
   const helperLookup = buildExportLookup(helpers, "_functions");
@@ -652,34 +658,29 @@ const main = async () => {
     callers.push({ importerLabel: label, importerRel: r.serverFile ?? r.clientFile, imports: r.imports });
   }
   for (const p of pages) {
-    const src = await readTextFile(path.join(SRC_DIR, p.file));
+    const src = await readTextFile(path.join(srcDir, p.file));
     if (src !== null) {
       callers.push({ importerLabel: `page ${p.route}`, importerRel: p.file, imports: extractImports(src) });
     }
   }
-  recordCallers(callers, helperLookup, componentLookup);
+  recordCallers(srcDir, callers, helperLookup, componentLookup);
 
   const document = buildDocument({ apiRoutes, syncRoutes, pages, helpers, components, helperLookup, componentLookup });
 
-  const [mkErr] = await safe(fs.mkdir(path.dirname(OUTPUT_FILE), { recursive: true }));
+  const [mkErr] = await safe(fs.mkdir(path.dirname(outputFile), { recursive: true }));
   if (mkErr) {
     console.error(`[ai:project-index] failed to ensure docs directory: ${mkErr.message}`);
-    process.exit(1);
+    return 1;
   }
 
-  const [writeErr] = await safe(fs.writeFile(OUTPUT_FILE, document, "utf8"));
+  const [writeErr] = await safe(fs.writeFile(outputFile, document, "utf8"));
   if (writeErr) {
-    console.error(`[ai:project-index] failed to write ${OUTPUT_FILE}: ${writeErr.message}`);
-    process.exit(1);
+    console.error(`[ai:project-index] failed to write ${outputFile}: ${writeErr.message}`);
+    return 1;
   }
 
   console.log(
-    `[ai:project-index] generated ${relFromRepo(OUTPUT_FILE)} (${apiRoutes.length} API, ${syncRoutes.length} sync, ${pages.length} pages, ${helpers.length} helper files, ${components.length} component files)`,
+    `[ai:project-index] generated ${toPosix(path.relative(repoRoot, outputFile))} (${apiRoutes.length} API, ${syncRoutes.length} sync, ${pages.length} pages, ${helpers.length} helper files, ${components.length} component files)`,
   );
+  return 0;
 };
-
-const [runErr] = await safe(main());
-if (runErr) {
-  safeSync(() => console.error(`[ai:project-index] fatal: ${runErr.stack ?? runErr.message ?? runErr}`));
-  process.exit(1);
-}

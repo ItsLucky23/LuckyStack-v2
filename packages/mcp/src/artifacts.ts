@@ -3,7 +3,7 @@
 //? there); we still walk up to the nearest package.json so it works if launched
 //? from a subdirectory. Everything here is read-only.
 
-import { promises as fs } from 'node:fs';
+import { promises as fs, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 
@@ -133,21 +133,25 @@ export const loadGraph = async (): Promise<Graph | null> => {
   };
 };
 
-//? What the graph generator scans. A graph that records its own roots
-//? (`roots: { dirs, files }`) is authoritative; otherwise this default mirrors
-//? GRAPH_ROOT_DIRS / GRAPH_ROOT_FILES in scripts/generateGraph.mjs — keep in sync.
+//? What the graph generator scans. Shared with `ai/generateGraph.mjs` via one
+//? JSON file (`ai/graphRoots.json`) so the two lists cannot drift. A graph that
+//? records its own roots (`roots: { dirs, files }`) remains authoritative.
 export interface GraphSourceRoots {
   dirs: string[];
   files: string[];
 }
 
-export const DEFAULT_GRAPH_SOURCE_ROOTS: GraphSourceRoots = {
-  dirs: ['src', 'server', 'shared', 'functions', 'luckystack'],
-  files: ['config.ts', 'config.ports.ts', 'deploy.config.ts', 'services.config.ts'],
-};
+const GraphSourceRootsSchema = z.object({
+  dirs: z.array(z.string()),
+  files: z.array(z.string()),
+});
+
+export const DEFAULT_GRAPH_SOURCE_ROOTS: GraphSourceRoots = GraphSourceRootsSchema.parse(
+  JSON.parse(readFileSync(new URL('../ai/graphRoots.json', import.meta.url), 'utf8')),
+);
 
 const GraphRootsSchema = z.object({
-  roots: z.object({ dirs: z.array(z.string()), files: z.array(z.string()) }).optional(),
+  roots: GraphSourceRootsSchema.optional(),
 });
 
 /** The source roots the graph was built from, or the generator's default list. */

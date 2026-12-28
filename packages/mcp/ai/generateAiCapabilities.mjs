@@ -1,4 +1,4 @@
-// scripts/generateAiCapabilities.mjs
+// packages/mcp/ai/generateAiCapabilities.mjs
 //
 // Regenerates docs/AI_CAPABILITIES.md — the AI's "before-you-reinvent" lookup.
 // For every installed @luckystack/* package, every local helper in
@@ -17,12 +17,6 @@
 
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
-const OUTPUT_FILE = path.join(REPO_ROOT, "docs", "AI_CAPABILITIES.md");
-const GENERATED_TYPES_FILE = path.join(REPO_ROOT, "src", "_sockets", "apiTypes.generated.ts");
 
 const safe = async (promise) => {
   try { return [null, await promise]; } catch (error) { return [error, null]; }
@@ -38,12 +32,12 @@ const readTextFile = async (absPath) => {
   return content;
 };
 
-const readJsonFile = async (absPath) => {
+const readJsonFile = async (repoRoot, absPath) => {
   const content = await readTextFile(absPath);
   if (content === null) return null;
   const [parseErr, parsed] = safeSync(() => JSON.parse(content));
   if (parseErr) {
-    console.warn(`[ai:capabilities] skip (invalid JSON): ${path.relative(REPO_ROOT, absPath)} — ${parseErr.message}`);
+    console.warn(`[ai:capabilities] skip (invalid JSON): ${path.relative(repoRoot, absPath)} — ${parseErr.message}`);
     return null;
   }
   return parsed;
@@ -71,6 +65,183 @@ const walkFiles = async (rootDir, predicate) => {
   }
   return out.sort();
 };
+
+// ---------------------------------------------------------------------------
+// Balanced-brace TypeScript object/interface scanner (strings + comments aware)
+// ---------------------------------------------------------------------------
+
+//? Advance past a single-quoted, double-quoted, or template string starting at
+//? `start` so braces or semicolons inside literal types cannot corrupt depth.
+const skipString = (src, start) => {
+  const quote = src[start];
+  let i = start + 1;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === "\\") { i += 2; continue; }
+    if (quote === "`" && ch === "$" && src[i + 1] === "{") {
+      const close = findMatchingBrace(src, i + 1);
+      if (close === -1) return src.length;
+      i = close + 1;
+      continue;
+    }
+    if (ch === quote) return i + 1;
+    i += 1;
+  }
+  return src.length;
+};
+
+const skipComment = (src, start) => {
+  if (src[start] === "/" && src[start + 1] === "/") {
+    const nl = src.indexOf("\n", start + 2);
+    return nl === -1 ? src.length : nl + 1;
+  }
+  if (src[start] === "/" && src[start + 1] === "*") {
+    const end = src.indexOf("*/", start + 2);
+    return end === -1 ? src.length : end + 2;
+  }
+  return start;
+};
+
+const skipWhitespaceAndComments = (src, start) => {
+  let i = start;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") { i += 1; continue; }
+    if (ch === "/" && (src[i + 1] === "/" || src[i + 1] === "*")) {
+      i = skipComment(src, i);
+      continue;
+    }
+    break;
+  }
+  return i;
+};
+
+export const findMatchingBrace = (src, openIdx) => {
+  if (src[openIdx] !== "{") return -1;
+  let depth = 0;
+  let i = openIdx;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === "'" || ch === '"' || ch === "`") { i = skipString(src, i); continue; }
+    if (ch === "/" && (src[i + 1] === "/" || src[i + 1] === "*")) { i = skipComment(src, i); continue; }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+    i += 1;
+  }
+  return -1;
+};
+
+const readQuotedKey = (src, start) => {
+  const quote = src[start];
+  let out = "";
+  let i = start + 1;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === "\\" && i + 1 < src.length) { out += src[i + 1]; i += 2; continue; }
+    if (ch === quote) return { key: out, next: i + 1 };
+    out += ch;
+    i += 1;
+  }
+  return null;
+};
+
+const skipToMemberEnd = (src, start) => {
+  let brace = 0;
+  let paren = 0;
+  let bracket = 0;
+  let angle = 0;
+  let i = start;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === "'" || ch === '"' || ch === "`") { i = skipString(src, i); continue; }
+    if (ch === "/" && (src[i + 1] === "/" || src[i + 1] === "*")) { i = skipComment(src, i); continue; }
+    if (ch === "{") brace += 1;
+    else if (ch === "}") { if (brace === 0) break; brace -= 1; }
+    else if (ch === "(") paren += 1;
+    else if (ch === ")") { if (paren > 0) paren -= 1; }
+    else if (ch === "[") bracket += 1;
+    else if (ch === "]") { if (bracket > 0) bracket -= 1; }
+    else if (ch === "<") angle += 1;
+    //? `=>` is an arrow function, never a closing generic angle bracket.
+    else if (ch === ">" && src[i - 1] !== "=" && angle > 0) angle -= 1;
+    else if ((ch === ";" || ch === ",") && brace === 0 && paren === 0 && bracket === 0 && angle === 0) {
+      return i;
+    }
+    i += 1;
+  }
+  return i;
+};
+
+//? Parse direct `key: valueType` members inside a `{ ... }` TypeScript body.
+//? Balanced across nested `{}`, `()`, `[]`, `<>`, strings, and comments so
+//? multi-line signatures and nested object types never corrupt sibling paths.
+export const parseObjectTypeMembers = (body) => {
+  const members = [];
+  let i = 0;
+  while (i < body.length) {
+    i = skipWhitespaceAndComments(body, i);
+    while (i < body.length && (body[i] === ";" || body[i] === ",")) {
+      i = skipWhitespaceAndComments(body, i + 1);
+    }
+    if (i >= body.length) break;
+
+    let key = null;
+    if (body[i] === "'" || body[i] === '"') {
+      const quoted = readQuotedKey(body, i);
+      if (!quoted) break;
+      key = quoted.key;
+      i = quoted.next;
+    } else if (/[A-Za-z_$]/.test(body[i])) {
+      const start = i;
+      while (i < body.length && /[\w$]/.test(body[i])) i += 1;
+      key = body.slice(start, i);
+      //? Skip `readonly ` modifier before a property name.
+      if (key === "readonly") {
+        const afterWs = skipWhitespaceAndComments(body, i);
+        if (afterWs > i && (body[afterWs] === "'" || body[afterWs] === '"' || /[A-Za-z_$]/.test(body[afterWs]))) {
+          i = afterWs;
+          if (body[i] === "'" || body[i] === '"') {
+            const quoted = readQuotedKey(body, i);
+            if (!quoted) break;
+            key = quoted.key;
+            i = quoted.next;
+          } else {
+            const kStart = i;
+            while (i < body.length && /[\w$]/.test(body[i])) i += 1;
+            key = body.slice(kStart, i);
+          }
+        }
+      }
+    } else {
+      //? Index signatures (`[k: string]: ...`) or call signatures — skip safely.
+      i = skipToMemberEnd(body, i);
+      if (i < body.length && (body[i] === ";" || body[i] === ",")) i += 1;
+      continue;
+    }
+
+    i = skipWhitespaceAndComments(body, i);
+    if (body[i] === "?") i = skipWhitespaceAndComments(body, i + 1);
+    if (body[i] !== ":") {
+      i = skipToMemberEnd(body, i);
+      if (i < body.length && (body[i] === ";" || body[i] === ",")) i += 1;
+      continue;
+    }
+
+    i = skipWhitespaceAndComments(body, i + 1);
+    const valStart = i;
+    const valEnd = skipToMemberEnd(body, i);
+    const valueText = body.slice(valStart, valEnd).trim();
+    members.push({ key, valueText });
+    i = valEnd < body.length && (body[valEnd] === ";" || body[valEnd] === ",") ? valEnd + 1 : valEnd;
+  }
+  return members;
+};
+
+const isPureBraceBlock = (text) =>
+  text.startsWith("{") && findMatchingBrace(text, 0) === text.length - 1;
 
 // ---------------------------------------------------------------------------
 // Signature extraction — regex-based, lossy by design (no TS compiler dep).
@@ -226,8 +397,8 @@ const formatExports = ({ named, defaultExport, defaultReExportTarget, wildcardRe
   return parts.length === 0 ? "_(no exports)_" : parts.join(" — ");
 };
 
-const buildLocalSection = async (relativeDir, title, fileFilter) => {
-  const absoluteDir = path.join(REPO_ROOT, relativeDir);
+const buildLocalSection = async (repoRoot, relativeDir, title, fileFilter) => {
+  const absoluteDir = path.join(repoRoot, relativeDir);
   const files = await walkFiles(absoluteDir, fileFilter);
   if (files.length === 0) {
     return `### ${title}\n\nNone present (\`${relativeDir}/\` is empty or missing).\n`;
@@ -236,7 +407,7 @@ const buildLocalSection = async (relativeDir, title, fileFilter) => {
   lines.push("| File | Exports |");
   lines.push("| --- | --- |");
   for (const abs of files) {
-    const rel = path.relative(REPO_ROOT, abs).replaceAll("\\", "/");
+    const rel = path.relative(repoRoot, abs).replaceAll("\\", "/");
     const source = await readTextFile(abs);
     if (source === null) {
       lines.push(`| \`${rel}\` | _(unreadable)_ |`);
@@ -249,8 +420,8 @@ const buildLocalSection = async (relativeDir, title, fileFilter) => {
   return lines.join("\n");
 };
 
-const findLuckystackPackages = async () => {
-  const nodeModulesDir = path.join(REPO_ROOT, "node_modules", "@luckystack");
+const findLuckystackPackages = async (repoRoot) => {
+  const nodeModulesDir = path.join(repoRoot, "node_modules", "@luckystack");
   const [readErr, entries] = await safe(fs.readdir(nodeModulesDir, { withFileTypes: true }));
   if (readErr) return [];
   return entries
@@ -259,8 +430,8 @@ const findLuckystackPackages = async () => {
     .sort();
 };
 
-const buildPackagesSection = async () => {
-  const names = await findLuckystackPackages();
+const buildPackagesSection = async (repoRoot) => {
+  const names = await findLuckystackPackages(repoRoot);
   if (names.length === 0) {
     return `### Installed \`@luckystack/*\` packages\n\nNone detected in \`node_modules/@luckystack/\`. Either you are outside an installed project, or no framework packages are installed yet.\n`;
   }
@@ -270,8 +441,8 @@ const buildPackagesSection = async () => {
   lines.push("| Package | Version | One-liner | Design guide |");
   lines.push("| --- | --- | --- | --- |");
   for (const name of names) {
-    const packageDir = path.join(REPO_ROOT, "node_modules", "@luckystack", name);
-    const pkg = await readJsonFile(path.join(packageDir, "package.json"));
+    const packageDir = path.join(repoRoot, "node_modules", "@luckystack", name);
+    const pkg = await readJsonFile(repoRoot, path.join(packageDir, "package.json"));
     const version = pkg?.version ?? "?";
     const description = (pkg?.description ?? "").replaceAll("|", "\\|").trim() || "_(no description)_";
     const aiIndexPath = path.join(packageDir, "AGENTS.md");
@@ -288,42 +459,34 @@ const buildPackagesSection = async () => {
 // Functions injection map — parse src/_sockets/apiTypes.generated.ts
 // ---------------------------------------------------------------------------
 
-const parseFunctionsInterface = (source) => {
-  const ifaceMatch = source.match(/export\s+interface\s+Functions\s*\{([\s\S]*?)\n\}/);
-  if (!ifaceMatch) return [];
-  const body = ifaceMatch[1];
-  const entries = [];
-  const pathStack = [];
-  for (const rawLine of body.split("\n")) {
-    const line = rawLine.replace(/\s+$/, "");
-    if (!line) continue;
+export const parseFunctionsInterface = (source) => {
+  const match = /\bexport\s+interface\s+Functions\s*\{/.exec(source);
+  if (!match) return [];
+  const openIdx = match.index + match[0].length - 1;
+  const closeIdx = findMatchingBrace(source, openIdx);
+  if (closeIdx === -1) return [];
+  const body = source.slice(openIdx + 1, closeIdx);
 
-    const blockStart = line.match(/^(\s*)([A-Za-z_$][\w$]*):\s*\{$/);
-    if (blockStart) {
-      const indent = blockStart[1].length;
-      while (pathStack.length > 0 && pathStack.at(-1).indent >= indent) pathStack.pop();
-      pathStack.push({ name: blockStart[2], indent });
-      continue;
+  const walk = (blockBody, prefix) => {
+    const out = [];
+    for (const { key, valueText } of parseObjectTypeMembers(blockBody)) {
+      if (isPureBraceBlock(valueText)) {
+        const inner = valueText.slice(1, -1);
+        const nested = walk(inner, [...prefix, key]);
+        if (nested.length > 0) {
+          out.push(...nested);
+          continue;
+        }
+      }
+      out.push({ path: [...prefix, key], signature: trimSig(valueText) });
     }
+    return out;
+  };
 
-    if (/^\s*\};\s*$/.test(line)) {
-      pathStack.pop();
-      continue;
-    }
-
-    const leaf = line.match(/^(\s*)([A-Za-z_$][\w$]*):\s*(.+);\s*$/);
-    if (leaf) {
-      const indent = leaf[1].length;
-      while (pathStack.length > 0 && pathStack.at(-1).indent >= indent) pathStack.pop();
-      const fullPath = [...pathStack.map((p) => p.name), leaf[2]];
-      entries.push({ path: fullPath, signature: leaf[3] });
-    }
-  }
-  return entries;
+  return walk(body, []);
 };
 
-const buildFunctionsMapSection = async () => {
-  const source = await readTextFile(GENERATED_TYPES_FILE);
+const buildFunctionsMapSection = async (source) => {
   if (source === null) {
     return `### Server-injected \`functions.*\` map\n\nNo \`src/_sockets/apiTypes.generated.ts\` found. Run \`npm run generateArtifacts\` first, then regenerate this snapshot.\n`;
   }
@@ -350,100 +513,71 @@ const buildFunctionsMapSection = async () => {
 // ---------------------------------------------------------------------------
 
 //? Walks `type _ProjectXTypeMap = { <page>: { <name>: { <version>: { …meta… } } } };`
-//? and returns `[{ page, name, version, leafBody }]` rows. The leaf body is
-//? the raw block content between `{` and `};` so the caller can grep for
-//? individual fields (method, rateLimit, stream, etc.) without re-parsing.
-const parseRouteMap = (source, typeAliasName) => {
-  const reTypeAlias = new RegExp(`type\\s+${typeAliasName}\\s*=\\s*\\{`);
+//? and returns `[{ page, name, version, body, fields }]` rows. Uses balanced
+//? braces so single/double/bare keys (e.g. `'reset-password'` or `"reset-password"`)
+//? and arbitrary indentation parse identically without matching nested fields.
+export const parseRouteMap = (source, typeAliasName) => {
+  const reTypeAlias = new RegExp(`\\btype\\s+${escapeRegex(typeAliasName)}\\s*=\\s*\\{`);
   const aliasMatch = reTypeAlias.exec(source);
   if (!aliasMatch) return [];
-  let depth = 1;
-  let i = aliasMatch.index + aliasMatch[0].length;
-  const start = i;
-  while (i < source.length && depth > 0) {
-    const ch = source[i];
-    if (ch === "{") depth += 1;
-    else if (ch === "}") depth -= 1;
-    if (depth === 0) break;
-    i += 1;
-  }
-  const body = source.slice(start, i);
+  const openIdx = aliasMatch.index + aliasMatch[0].length - 1;
+  const closeIdx = findMatchingBrace(source, openIdx);
+  if (closeIdx === -1) return [];
+  const rootBody = source.slice(openIdx + 1, closeIdx);
 
   const rows = [];
-  const lines = body.split("\n");
-  let page = null;
-  let name = null;
-  let version = null;
-  let leafBuffer = [];
-  let inLeaf = false;
-  let leafBraceDepth = 0;
-  for (const rawLine of lines) {
-    const line = rawLine.replace(/\s+$/, "");
-    if (inLeaf) {
-      leafBuffer.push(line);
-      for (const ch of line) {
-        if (ch === "{") leafBraceDepth += 1;
-        else if (ch === "}") leafBraceDepth -= 1;
+  for (const pageEntry of parseObjectTypeMembers(rootBody)) {
+    if (!isPureBraceBlock(pageEntry.valueText)) continue;
+    const pageBody = pageEntry.valueText.slice(1, -1);
+    for (const nameEntry of parseObjectTypeMembers(pageBody)) {
+      if (!isPureBraceBlock(nameEntry.valueText)) continue;
+      const nameBody = nameEntry.valueText.slice(1, -1);
+      for (const versionEntry of parseObjectTypeMembers(nameBody)) {
+        if (!isPureBraceBlock(versionEntry.valueText)) continue;
+        const leafBody = versionEntry.valueText.slice(1, -1);
+        const fields = new Map();
+        for (const member of parseObjectTypeMembers(leafBody)) {
+          fields.set(member.key, member.valueText);
+        }
+        rows.push({
+          page: pageEntry.key,
+          name: nameEntry.key,
+          version: versionEntry.key,
+          body: leafBody,
+          fields,
+        });
       }
-      if (leafBraceDepth === 0) {
-        rows.push({ page, name, version, body: leafBuffer.join("\n") });
-        leafBuffer = [];
-        inLeaf = false;
-        version = null;
-      }
-      continue;
-    }
-    //? Keys may be bare identifiers OR quoted strings (e.g. `"reset-password"`
-    //? when the page path contains a dash). Capture either form.
-    const pageMatch = line.match(/^  (?:"([^"]+)"|([A-Za-z_$][\w$]*)):\s*\{$/);
-    if (pageMatch) { page = pageMatch[1] ?? pageMatch[2]; continue; }
-    const nameMatch = line.match(/^    (?:"([^"]+)"|([A-Za-z_$][\w$]*)):\s*\{$/);
-    if (nameMatch) { name = nameMatch[1] ?? nameMatch[2]; continue; }
-    const versionMatch = line.match(/^      (?:"([^"]+)"|([A-Za-z_$][\w$]*)):\s*\{$/);
-    if (versionMatch) {
-      version = versionMatch[1] ?? versionMatch[2];
-      inLeaf = true;
-      leafBraceDepth = 1;
-      leafBuffer = [];
-      continue;
     }
   }
   return rows;
 };
 
-const extractField = (body, fieldName) => {
-  //? Match `<fieldName>: <value>;` at any indent within the leaf body.
-  //? Value is captured up to the first `;` not nested inside braces.
-  const re = new RegExp(`^\\s*${fieldName}:\\s*(.+?);\\s*$`, "m");
-  const m = re.exec(body);
-  return m ? m[1].trim() : null;
-};
+const stripQuotes = (raw) => raw.replace(/^['"]|['"]$/g, "");
 
-//? Stream slots come in two shapes: `stream: never;` (single-line) and
-//? `stream: { … multi-line … };`. The single-line `extractField` above
-//? catches only the first. This helper returns `true` when the slot is a
-//? typed stream block (multi-line), `false` for `never` or absent.
-const hasTypedStreamField = (body, fieldName) => {
-  const re = new RegExp(`^\\s*${fieldName}:\\s*\\{`, "m");
-  return re.test(body);
+//? Stream slots come in two shapes: `stream: never;` and a typed object block
+//? `stream: { … }`. Returns `true` for any typed stream, `false` for `never`
+//? or absent.
+const hasTypedStreamField = (fields, fieldName) => {
+  const val = fields.get(fieldName);
+  return val !== undefined && val !== "never";
 };
-
-// KEEP IN SYNC with scripts/generateAiCapabilities.mjs at the repo root.
-// Any change to hasTestFile, buildApiRoutesSection, or buildSyncRoutesSection
-// must be mirrored there, and vice versa.
 
 //? Detect whether a per-route business-logic test stub exists alongside
 //? the route source. Looks for `<name>_v<N>.tests.ts` in `_api/` and
 //? `<name>_server_v<N>.tests.ts` in `_sync/`. Path-aware so nested pages
-//? like `admin/users/_api/...` resolve correctly.
-const hasTestFile = async (kind, page, name, version) => {
+//? like `admin/users/_api/...` resolve correctly; root-level routes appear
+//? under `system` in `_ProjectApiTypeMap` and fall back to `src/_api/`.
+const hasTestFile = async (repoRoot, kind, page, name, version) => {
   const subdir = kind === "api" ? "_api" : "_sync";
   const filename = kind === "api" ? `${name}_${version}.tests.ts` : `${name}_server_${version}.tests.ts`;
-  const candidate = path.join(REPO_ROOT, "src", page, subdir, filename);
-  return await fileExists(candidate);
+  if (await fileExists(path.join(repoRoot, "src", page, subdir, filename))) return true;
+  if (page === "system") {
+    return await fileExists(path.join(repoRoot, "src", subdir, filename));
+  }
+  return false;
 };
 
-const buildApiRoutesSection = async (source) => {
+const buildApiRoutesSection = async (repoRoot, source) => {
   const rows = parseRouteMap(source, "_ProjectApiTypeMap");
   if (rows.length === 0) {
     return `### API routes (\`_api/\`)\n\nNo project API routes detected in the generated type map.\n`;
@@ -454,17 +588,17 @@ const buildApiRoutesSection = async (source) => {
   lines.push("| Route | Method | Rate limit | Has stream | Tests |");
   lines.push("| --- | --- | --- | --- | --- |");
   for (const row of rows) {
-    const method = (extractField(row.body, "method") ?? "?").replaceAll('"', "");
-    const rateLimit = extractField(row.body, "rateLimit") ?? "?";
-    const hasStream = hasTypedStreamField(row.body, "stream") ? "yes" : "—";
-    const tests = (await hasTestFile("api", row.page, row.name, row.version)) ? "✓" : "—";
+    const method = stripQuotes(row.fields.get("method") ?? "?");
+    const rateLimit = row.fields.get("rateLimit") ?? "?";
+    const hasStream = hasTypedStreamField(row.fields, "stream") ? "yes" : "—";
+    const tests = (await hasTestFile(repoRoot, "api", row.page, row.name, row.version)) ? "✓" : "—";
     lines.push(`| \`${row.page}/${row.name}/${row.version}\` | ${method} | ${rateLimit} | ${hasStream} | ${tests} |`);
   }
   lines.push("");
   return lines.join("\n");
 };
 
-const buildSyncRoutesSection = async (source) => {
+const buildSyncRoutesSection = async (repoRoot, source) => {
   const rows = parseRouteMap(source, "_ProjectSyncTypeMap");
   if (rows.length === 0) {
     return `### Sync routes (\`_sync/\`)\n\nNo project sync routes detected in the generated type map.\n`;
@@ -475,47 +609,51 @@ const buildSyncRoutesSection = async (source) => {
   lines.push("| Route | Server stream | Client stream | Tests |");
   lines.push("| --- | --- | --- | --- |");
   for (const row of rows) {
-    const ss = hasTypedStreamField(row.body, "serverStream") ? "yes" : "—";
-    const cs = hasTypedStreamField(row.body, "clientStream") ? "yes" : "—";
-    const tests = (await hasTestFile("sync", row.page, row.name, row.version)) ? "✓" : "—";
+    const ss = hasTypedStreamField(row.fields, "serverStream") ? "yes" : "—";
+    const cs = hasTypedStreamField(row.fields, "clientStream") ? "yes" : "—";
+    const tests = (await hasTestFile(repoRoot, "sync", row.page, row.name, row.version)) ? "✓" : "—";
     lines.push(`| \`${row.page}/${row.name}/${row.version}\` | ${ss} | ${cs} | ${tests} |`);
   }
   lines.push("");
   return lines.join("\n");
 };
 
-const buildRoutesSection = async () => {
-  const source = await readTextFile(GENERATED_TYPES_FILE);
+const buildRoutesSection = async (repoRoot, source) => {
   if (source === null) {
     return `### Routes\n\nNo \`src/_sockets/apiTypes.generated.ts\` found. Run \`npm run generateArtifacts\` first, then regenerate this snapshot.\n`;
   }
-  return `${await buildApiRoutesSection(source)}\n${await buildSyncRoutesSection(source)}`;
+  return `${await buildApiRoutesSection(repoRoot, source)}\n${await buildSyncRoutesSection(repoRoot, source)}`;
 };
 
 // ---------------------------------------------------------------------------
 // Output
 // ---------------------------------------------------------------------------
 
-const buildDocument = async () => {
-  const packagesSection = await buildPackagesSection();
-  const routesSection = await buildRoutesSection();
-  const functionsInjectionSection = await buildFunctionsMapSection();
+const buildDocument = async (repoRoot) => {
+  const generatedTypesSource = await readTextFile(path.join(repoRoot, "src", "_sockets", "apiTypes.generated.ts"));
+  const packagesSection = await buildPackagesSection(repoRoot);
+  const routesSection = await buildRoutesSection(repoRoot, generatedTypesSource);
+  const functionsInjectionSection = await buildFunctionsMapSection(generatedTypesSource);
   const rootFunctionsSection = await buildLocalSection(
+    repoRoot,
     "functions",
     "Server-function shims in `functions/` (source for the injection map)",
     (name) => name.endsWith(".ts") && !name.endsWith(".d.ts"),
   );
   const sharedSection = await buildLocalSection(
+    repoRoot,
     "shared",
     "Shared modules in `shared/` (also fed into the injection map)",
     (name) => name.endsWith(".ts") && !name.endsWith(".d.ts"),
   );
   const localFunctionsSection = await buildLocalSection(
+    repoRoot,
     "src/_functions",
     "Client helpers in `src/_functions/`",
     (name) => name.endsWith(".ts") && !name.endsWith(".d.ts"),
   );
   const componentsSection = await buildLocalSection(
+    repoRoot,
     "src/_components",
     "Local components in `src/_components/`",
     (name) => name.endsWith(".tsx"),
@@ -524,7 +662,7 @@ const buildDocument = async () => {
   return [
     "# AI Capability Snapshot",
     "",
-    "> Auto-generated by `scripts/generateAiCapabilities.mjs` — regenerate via `npm run ai:capabilities`. **Do NOT edit this file by hand** — change the generator instead.",
+    "> Auto-generated by `luckystack-ai capabilities` (`@luckystack/mcp`) — regenerate via `npm run ai:capabilities`. **Do NOT edit this file by hand** — change the generator instead.",
     "",
     "> AI sessions: consult this file **before** authoring any new helper, util, component, cross-cutting module, OR API/sync endpoint. If a capability already exists here, use it. If it would exist in a not-yet-installed `@luckystack/*` package (see `docs/PACKAGE_OVERVIEW.md`), propose the install instead of reimplementing.",
     "",
@@ -542,15 +680,19 @@ const buildDocument = async () => {
   ].join("\n");
 };
 
-const main = async () => {
-  const document = await buildDocument();
-  const [writeErr] = await safe(fs.writeFile(OUTPUT_FILE, document, "utf8"));
+export const run = async (repoRoot = process.cwd()) => {
+  const outputFile = path.join(repoRoot, "docs", "AI_CAPABILITIES.md");
+  const document = await buildDocument(repoRoot);
+  const [mkErr] = await safe(fs.mkdir(path.dirname(outputFile), { recursive: true }));
+  if (mkErr) {
+    console.error(`[ai:capabilities] FAILED to ensure docs directory: ${mkErr.message}`);
+    return 1;
+  }
+  const [writeErr] = await safe(fs.writeFile(outputFile, document, "utf8"));
   if (writeErr) {
-    console.error(`[ai:capabilities] FAILED to write ${OUTPUT_FILE}: ${writeErr.message}`);
-    process.exitCode = 1;
-    return;
+    console.error(`[ai:capabilities] FAILED to write ${outputFile}: ${writeErr.message}`);
+    return 1;
   }
   console.log(`[ai:capabilities] generated docs/AI_CAPABILITIES.md`);
+  return 0;
 };
-
-await main();

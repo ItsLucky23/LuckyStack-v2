@@ -1,4 +1,4 @@
-// scripts/checkDocStaleness.mjs
+// packages/mcp/ai/checkDocStaleness.mjs
 //
 // Report-only staleness check for HAND-WRITTEN docs (npm run ai:doc-staleness).
 //
@@ -17,20 +17,11 @@
 //
 // OPT-IN by design: a doc with no @covers marker is skipped, so this never
 // fires on an existing codebase until someone wires a doc to its code. Always
-// exits 0 — it is a NUDGE, not a gate (mirrors the report-only default of the
-// ai:lint per-line rules). Pure-Node ESM, no framework imports.
-//
-// KEEP IN SYNC with packages/create-luckystack-app/template/scripts/
-// checkDocStaleness.mjs (byte-for-byte duplicate ships to consumers).
+// exits 0 — it is a NUDGE, not a gate. Pure-Node ESM, no framework imports.
 
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-
-const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
-const AI_CONFIG = path.join(REPO_ROOT, "luckystack.ai.json");
 
 const safe = async (promise) => { try { return [null, await promise]; } catch (e) { return [e, null]; } };
 const safeSync = (fn) => { try { return [null, fn()]; } catch (e) { return [e, null]; } };
@@ -40,8 +31,8 @@ const toPosix = (p) => p.replaceAll("\\", "/");
 // Config
 // ---------------------------------------------------------------------------
 
-const loadThreshold = async () => {
-  const [err, raw] = await safe(fs.readFile(AI_CONFIG, "utf8"));
+const loadThreshold = async (repoRoot) => {
+  const [err, raw] = await safe(fs.readFile(path.join(repoRoot, "luckystack.ai.json"), "utf8"));
   if (err) return 5;
   const [, parsed] = safeSync(() => JSON.parse(raw));
   const t = parsed?.docs?.stalenessThreshold;
@@ -52,25 +43,25 @@ const loadThreshold = async () => {
 // Git helpers (report-only; any failure degrades to "skip this doc")
 // ---------------------------------------------------------------------------
 
-const git = (args) => {
+const git = (repoRoot, args) => {
   try {
-    return execFileSync("git", args, { cwd: REPO_ROOT, encoding: "utf8" }).trim();
+    return execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" }).trim();
   } catch {
     return null;
   }
 };
 
 // Last commit hash + unix-time that touched a given repo-relative path.
-const lastCommit = (relPath) => {
-  const out = git(["log", "-1", "--format=%H %ct", "--", relPath]);
+const lastCommit = (repoRoot, relPath) => {
+  const out = git(repoRoot, ["log", "-1", "--format=%H %ct", "--", relPath]);
   if (!out) return null;
   const [hash, ct] = out.split(/\s+/);
   return hash ? { hash, ct: Number(ct) } : null;
 };
 
 // Count commits touching `paths` in the range (sinceHash, HEAD].
-const commitsSince = (sinceHash, paths) => {
-  const out = git(["rev-list", "--count", `${sinceHash}..HEAD`, "--", ...paths]);
+const commitsSince = (repoRoot, sinceHash, paths) => {
+  const out = git(repoRoot, ["rev-list", "--count", `${sinceHash}..HEAD`, "--", ...paths]);
   return out === null ? null : Number(out);
 };
 
@@ -82,7 +73,7 @@ const COVERS_RE = /<!--\s*@covers\s+([^>]+?)\s*-->/;
 
 // Candidate hand-written docs: docs/**/*.md (excluding the AI_* generated ones
 // and decisions/, which are governed separately) + packages/*/AGENTS.md.
-const collectDocs = async () => {
+const collectDocs = async (repoRoot) => {
   const out = [];
   const walk = async (dir) => {
     const [, entries] = await safe(fs.readdir(dir, { withFileTypes: true }));
@@ -97,11 +88,11 @@ const collectDocs = async () => {
       }
     }
   };
-  await walk(path.join(REPO_ROOT, "docs"));
+  await walk(path.join(repoRoot, "docs"));
   // per-package AGENTS.md
-  const [, pkgs] = await safe(fs.readdir(path.join(REPO_ROOT, "packages"), { withFileTypes: true }));
+  const [, pkgs] = await safe(fs.readdir(path.join(repoRoot, "packages"), { withFileTypes: true }));
   for (const p of pkgs ?? []) {
-    if (p.isDirectory()) out.push(path.join(REPO_ROOT, "packages", p.name, "AGENTS.md"));
+    if (p.isDirectory()) out.push(path.join(repoRoot, "packages", p.name, "AGENTS.md"));
   }
   return out;
 };
@@ -122,9 +113,9 @@ const parseCovers = (src) => {
 // Main
 // ---------------------------------------------------------------------------
 
-const main = async () => {
-  const threshold = await loadThreshold();
-  const docs = await collectDocs();
+export const run = async (repoRoot = process.cwd()) => {
+  const threshold = await loadThreshold(repoRoot);
+  const docs = await collectDocs(repoRoot);
   const reports = [];
   let wired = 0;
 
@@ -134,10 +125,10 @@ const main = async () => {
     const covers = parseCovers(src);
     if (!covers || covers.length === 0) continue;
     wired++;
-    const rel = toPosix(path.relative(REPO_ROOT, abs));
-    const docCommit = lastCommit(rel);
+    const rel = toPosix(path.relative(repoRoot, abs));
+    const docCommit = lastCommit(repoRoot, rel);
     if (!docCommit) continue; // uncommitted/new doc — can't be stale
-    const behind = commitsSince(docCommit.hash, covers);
+    const behind = commitsSince(repoRoot, docCommit.hash, covers);
     if (behind === null) continue;
     if (behind >= threshold && behind > 0) {
       reports.push({ rel, behind, covers });
@@ -147,11 +138,11 @@ const main = async () => {
   if (wired === 0) {
     console.log("[ai:doc-staleness] no docs carry an `<!-- @covers … -->` marker yet — nothing to check.");
     console.log("[ai:doc-staleness] wire a hand-written doc to the code it describes to enable the nudge.");
-    return;
+    return 0;
   }
   if (reports.length === 0) {
     console.log(`[ai:doc-staleness] ${wired} wired doc(s) checked — all within ${threshold} commit(s) of their code.`);
-    return;
+    return 0;
   }
 
   reports.sort((a, b) => b.behind - a.behind);
@@ -163,10 +154,5 @@ const main = async () => {
   }
   console.log("\n  Report-only — review whether the doc still matches the code, then update + commit it.");
   console.log("  Tune the threshold via `docs.stalenessThreshold` in luckystack.ai.json.");
+  return 0;
 };
-
-const [runErr] = await safe(main());
-if (runErr) {
-  safeSync(() => console.error(`[ai:doc-staleness] fatal: ${runErr.stack ?? runErr.message ?? runErr}`));
-  // Report-only: never fail the commit even on an internal error.
-}
