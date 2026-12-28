@@ -17,7 +17,7 @@ import {
   isTypeAliasDeclaration,
   isTypeLiteralNode,
 } from 'typescript-7-api/ast/is';
-import { ROOT_DIR, getGeneratedSocketTypesPath, getSrcDir } from '@luckystack/core';
+import { ROOT_DIR, getGeneratedSocketTypesPath, getProjectConfig, getSrcDir } from '@luckystack/core';
 import {
   ROUTE_NAMING_EXAMPLES,
   ROUTE_NAMING_RULES,
@@ -54,12 +54,23 @@ import { parseSourceText, transpileSourceText } from './typeMap/tsApi';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const templatesDir = path.join(__dirname, 'templates');
+//? Shared chunks from tsup may live in `dist/` or `dist/cli/`; resolve the
+//? bundled templates dir relative to whichever directory holds this module.
+const resolveBundledTemplatesDir = (): string => {
+  const local = path.join(__dirname, 'templates');
+  if (fs.existsSync(local)) return local;
+  const parent = path.resolve(__dirname, '..', 'templates');
+  if (fs.existsSync(parent)) return parent;
+  return local;
+};
+
+const templatesDir = resolveBundledTemplatesDir();
 
 //? Consumer-side template overrides + selection rules live here (created by the
 //? scaffold). Resolved relative to the project root so it is stable regardless
 //? of the srcDir layout.
-const getConsumerTemplatesDir = (): string => path.join(ROOT_DIR, '.luckystack', 'templates');
+const getConsumerTemplatesDir = (projectRoot: string = ROOT_DIR): string =>
+  path.join(projectRoot, '.luckystack', 'templates');
 
 //? Candidate content filenames for a kind: built-ins have a fixed name; custom
 //? kinds resolve to `<kind>.template.tsx` then `<kind>.template.ts`.
@@ -73,8 +84,8 @@ const templateContentFilenames = (kind: TemplateKind): string[] => {
 //? shipped to `.luckystack/templates/`) -> registered string override ->
 //? bundled dist template (built-in kinds only). Returns null when nothing
 //? resolves (e.g. a custom kind with no content provided).
-const resolveTemplateContent = (kind: TemplateKind): string | null => {
-  const consumerDir = getConsumerTemplatesDir();
+const resolveTemplateContent = (kind: TemplateKind, projectRoot: string = ROOT_DIR): string | null => {
+  const consumerDir = getConsumerTemplatesDir(projectRoot);
   for (const fileName of templateContentFilenames(kind)) {
     const consumerFile = path.join(consumerDir, fileName);
     if (fs.existsSync(consumerFile)) {
@@ -104,25 +115,28 @@ const resolveTemplateContent = (kind: TemplateKind): string | null => {
   return null;
 };
 
-//? Dev-only: load the consumer's `.luckystack/templates/templateRules.ts` once,
-//? so their register* calls configure the injector before the first injection.
-//? Absent file => built-in defaults apply. Never imported in prod (devkit is a
-//? devDependency, and this only runs from the dev watcher path).
-let consumerTemplateConfig: Promise<void> | null = null;
-const ensureConsumerTemplateConfigLoaded = (): Promise<void> => {
-  consumerTemplateConfig ??= (async () => {
-    const dir = getConsumerTemplatesDir();
+//? Dev-only: load the consumer's `.luckystack/templates/templateRules.ts` once
+//? per project root, so their register* calls configure the injector before the
+//? first injection. Absent file => built-in defaults apply. Never imported in
+//? prod (devkit is a devDependency, and this only runs from dev/CLI paths).
+const consumerTemplateConfigs = new Map<string, Promise<void>>();
+export const ensureConsumerTemplateConfigLoaded = (
+  projectRoot: string = ROOT_DIR,
+  options: { throwOnError?: boolean } = {},
+): Promise<void> => {
+  const resolvedRoot = path.resolve(projectRoot);
+  const existing = consumerTemplateConfigs.get(resolvedRoot);
+  if (existing) return existing;
+
+  const loadPromise = (async () => {
+    const dir = getConsumerTemplatesDir(resolvedRoot);
     for (const fileName of ['templateRules.ts', 'templateRules.mjs', 'templateRules.js']) {
       const rulesFile = path.join(dir, fileName);
       if (!fs.existsSync(rulesFile)) continue;
 
-      //? Safety net: verify the resolved path stays within ROOT_DIR before
-      //? dynamic-importing it. In practice `dir` is always
-      //? `path.join(ROOT_DIR, '.luckystack', 'templates')` (see
-      //? `getConsumerTemplatesDir`), so this check can only fail if ROOT_DIR
-      //? itself is misconfigured or a symlink escapes the tree.
+      //? Safety net: verify the resolved path stays within projectRoot before
+      //? dynamic-importing it (guards against symlinks escaping the tree).
       const resolvedRulesFile = path.resolve(rulesFile);
-      const resolvedRoot = path.resolve(ROOT_DIR);
       if (
         !resolvedRulesFile.startsWith(resolvedRoot + path.sep)
         && resolvedRulesFile !== resolvedRoot
@@ -137,11 +151,13 @@ const ensureConsumerTemplateConfigLoaded = (): Promise<void> => {
         await import(pathToFileURL(rulesFile).href);
       } catch (error) {
         console.error(`[TemplateInjector] Failed to load consumer template rules: ${rulesFile}`, error);
+        if (options.throwOnError) throw error;
       }
       return;
     }
   })();
-  return consumerTemplateConfig;
+  consumerTemplateConfigs.set(resolvedRoot, loadPromise);
+  return loadPromise;
 };
 
 export const isEmptyFile = (filePath: string): boolean => {
@@ -296,12 +312,11 @@ const getInvalidVersionMessage = (filePath: string): string => {
 };
 
 //? Compute the validator-friendly path (relative to `src/`, forward slashes)
-//? for a page file. Returns `null` if the file is outside `getSrcDir()`.
-const computeSrcRelativePath = (filePath: string): string | null => {
+//? for a page file. Returns `null` if the file is outside `srcDir`.
+const computeSrcRelativePath = (filePath: string, srcDir: string = getSrcDir()): string | null => {
   try {
-    const srcDir = getSrcDir();
     const absolute = path.resolve(filePath);
-    const normalizedSrc = srcDir.replaceAll('\\', '/');
+    const normalizedSrc = path.resolve(srcDir).replaceAll('\\', '/');
     const normalizedAbs = absolute.replaceAll('\\', '/');
     if (!normalizedAbs.startsWith(`${normalizedSrc}/`)) return null;
     return normalizedAbs.slice(normalizedSrc.length + 1);
@@ -503,7 +518,11 @@ export const extractClientInputFromGeneratedTypes = (
  * @param filePath - Absolute or relative path to the file
  * @returns The relative path prefix to reach project root
  */
-export const calculateRelativePath = (filePath: string): string => {
+export const calculateRelativePath = (
+  filePath: string,
+  projectRoot: string = ROOT_DIR,
+  srcDir: string = getSrcDir(),
+): string => {
   const normalized = filePath.replaceAll('\\', '/');
 
   //? Anchor on the CONFIGURED srcDir, not the literal substring `src/`. A
@@ -513,11 +532,11 @@ export const calculateRelativePath = (filePath: string): string => {
   //? same srcDir-driven anchoring the rest of the package uses (mirrors
   //? `computeSrcRelativePath`). For the standard `src` layout this is
   //? byte-identical to the old heuristic.
-  const srcRelative = computeSrcRelativePath(filePath);
+  const srcRelative = computeSrcRelativePath(filePath, srcDir);
   if (srcRelative !== null) {
     try {
       const srcDepthFromRoot = path
-        .relative(ROOT_DIR, getSrcDir())
+        .relative(projectRoot, srcDir)
         .replaceAll('\\', '/')
         .split('/')
         .filter((segment) => segment.length > 0).length;
@@ -630,8 +649,10 @@ const applyTemplatePlaceholders = (
   content: string,
   filePath: string,
   fileKind: TemplateMatchContext['fileKind'],
+  projectRoot: string = ROOT_DIR,
+  srcDir: string = getSrcDir(),
 ): string => {
-  const relPath = calculateRelativePath(filePath);
+  const relPath = calculateRelativePath(filePath, projectRoot, srcDir);
   const pragmaPattern = /\/\/\s*@ts-(?:ignore|expect-error).*\r?\n(.*)\{\{REL_PATH\}\}/g;
   let result = stripTemplateLintHeader(content).replaceAll(pragmaPattern, (_, prefix) => `${prefix}${relPath}`);
   result = result.replaceAll('{{REL_PATH}}', () => relPath);
@@ -647,6 +668,63 @@ const applyTemplatePlaceholders = (
   }
 
   return result;
+};
+
+export type RenderPageTemplateResult =
+  | { ok: true; content: string; route: string; templateKind: TemplateKind }
+  | { ok: false; reason: string };
+
+/**
+ * Renders a page for `luckystack-devkit scaffold-page` with the same rules,
+ * templates and placeholder replacement as `injectTemplate`. Unlike the
+ * injector it reports a rejected path to the caller: there is no file yet to
+ * write guidance into.
+ */
+export const renderPageTemplate = async (
+  filePath: string,
+  options: { projectRoot?: string; srcDir?: string } = {},
+): Promise<RenderPageTemplateResult> => {
+  const projectRoot = path.resolve(options.projectRoot ?? ROOT_DIR);
+  const configuredSrcDir = getProjectConfig().paths.srcDir;
+  const srcDir = path.resolve(
+    options.srcDir
+      ?? (path.isAbsolute(configuredSrcDir) ? configuredSrcDir : path.join(projectRoot, configuredSrcDir)),
+  );
+
+  await ensureConsumerTemplateConfigLoaded(projectRoot, { throwOnError: true });
+
+  const srcRelativePath = computeSrcRelativePath(filePath, srcDir);
+  if (srcRelativePath === null) {
+    return { ok: false, reason: `target path is outside ${path.relative(projectRoot, srcDir) || 'src'}` };
+  }
+
+  const placement = validatePagePath(srcRelativePath);
+  if (!placement.valid || !placement.route) {
+    return { ok: false, reason: placement.reason ?? 'invalid placement' };
+  }
+
+  const ctx: TemplateMatchContext = {
+    filePath: path.resolve(filePath),
+    fileKind: 'page',
+    hasPairedServer: false,
+    srcRelativePath,
+  };
+  const templateKind = resolveTemplateKind(ctx);
+  if (!templateKind) {
+    return { ok: false, reason: `no template rule matched for ${srcRelativePath}` };
+  }
+
+  const rawContent = resolveTemplateContent(templateKind, projectRoot);
+  if (rawContent === null) {
+    return { ok: false, reason: `no template content found for kind "${templateKind}"` };
+  }
+
+  return {
+    ok: true,
+    content: applyTemplatePlaceholders(rawContent, filePath, 'page', projectRoot, srcDir),
+    route: placement.route,
+    templateKind,
+  };
 };
 
 const getTemplate = (filePath: string): string | null => {

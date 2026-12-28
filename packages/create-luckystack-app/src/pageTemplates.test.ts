@@ -27,13 +27,13 @@ const emittedTemplateNames = (source: string): string[] =>
   [...source.matchAll(/export const template = '([^']+)'/g)].map((m) => m[1] ?? '');
 
 describe('page template names (050)', () => {
-  it('scaffold:page only emits names from the Template union', () => {
-    const names = emittedTemplateNames(read('scripts/scaffoldPage.mjs'));
-    expect(names.length).toBeGreaterThan(0);
-    for (const name of names) expect(templateUnion()).toContain(name);
+  it('scaffold:page delegates to luckystack-devkit (which reads .luckystack/templates/)', () => {
+    const pkg = JSON.parse(read('package.json')) as { scripts?: Record<string, string> };
+    expect(pkg.scripts?.['scaffold:page']).toBe('luckystack-devkit scaffold-page');
+    expect(pkg.scripts?.['scaffold:test']).toBe('luckystack-devkit scaffold-test');
   });
 
-  it('the dev template injector templates only emit names from the Template union', () => {
+  it('the template injector / scaffold:page templates only emit names from the Template union', () => {
     const dir = path.join(TEMPLATE, '_dot_luckystack', 'templates');
     const pageTemplates = fs.readdirSync(dir).filter((file) => file.startsWith('page_'));
     expect(pageTemplates.length).toBeGreaterThan(0);

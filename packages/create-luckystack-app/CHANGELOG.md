@@ -16,9 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Template `postinstall` script** (`node scripts/aiRefresh.mjs --if-missing`), which broke `npm ci --omit=dev` in production Docker builds; `@luckystack/mcp` now populates missing caches in the background at boot.
 - **No longer shipped to new apps:** `scripts/lintInvariants.mjs`, `scripts/checkRecordIds.mjs`, `scripts/generateProductOverview.mjs`, `scripts/help.mjs`, `luckystack.invariants.json`, `.githooks/pre-commit`, and the `ai:lint`, `ai:check-ids`, `ai:product`, `help`, and `prepare` npm scripts. See `docs/luckystack/UPGRADING.md` ("Scripts that moved into packages") for upgrade steps.
 
+## [0.21.0] - 2026-12-28
+
+### Changed
+
+- `scaffold:page` and `scaffold:test` in scaffolded `package.json` now run `luckystack-devkit scaffold-page` and `luckystack-devkit scaffold-test`; `scripts/scaffoldPage.mjs` and `scripts/scaffoldRouteTest.mjs` are no longer copied into new projects.
+- Starter CI, Docker, and `scripts/testAll.ts` files are delivered once and excluded from `.luckystack/scaffold.json` so `luckystack update` leaves them app-owned.
+
 ### Fixed
 
 - A new project passes `npm run lint` again with `typescript-eslint` 8.79, which reports a redundant type annotation in `MultiSelectDropdown.tsx`.
+- `scripts/generateServerRequests.ts` now types and emits `_client` sync entries cleanly for strict `tsc`, excludes test files and test directories via `isTestFile`/`isTestDirectory`, and imports API modules only after matching a versioned route so `_api/` helpers are never baked into production maps.
 
 ## [0.20.1] - 2026-12-23
 

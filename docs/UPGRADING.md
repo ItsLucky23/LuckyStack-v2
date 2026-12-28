@@ -25,10 +25,12 @@ Do not silently enable new features. Explain relevant security additions and bre
 
 ## Scripts that moved into packages
 
-`luckystack update` never edits `package.json`. Install `@luckystack/mcp` in `devDependencies` first, then update your `ai:*` scripts to call the package bin directly and remove the local script copies once `luckystack update` marks them with `.removed`:
+Framework helper scripts are moving from copied files under `scripts/` into installed packages so upgrades do not create script-merge work. `luckystack update` never edits `package.json`; it reports changed script entries in the update report and flags retired script files with `.removed` markers. Update the `package.json` commands first, then remove the retired script files and their markers.
 
-| Script | Old command | New command |
+| `package.json` script | Old command | New command |
 | --- | --- | --- |
+| `scaffold:page` | `node scripts/scaffoldPage.mjs` | `luckystack-devkit scaffold-page` |
+| `scaffold:test` | `node scripts/scaffoldRouteTest.mjs` | `luckystack-devkit scaffold-test` |
 | `ai:refresh` | `node scripts/aiRefresh.mjs` | `luckystack-ai refresh` |
 | `ai:capabilities` | `node scripts/generateAiCapabilities.mjs` | `luckystack-ai capabilities` |
 | `ai:project-index` | `node scripts/generateProjectIndex.mjs` | `luckystack-ai project-index` |
@@ -36,6 +38,8 @@ Do not silently enable new features. Explain relevant security additions and bre
 | `ai:lessons` | `node scripts/generateLessonsIndex.mjs` | `luckystack-ai lessons` |
 | `ai:graph` | `node scripts/generateGraph.mjs` | `luckystack-ai graph` |
 | `ai:doc-staleness` | `node scripts/checkDocStaleness.mjs` | `luckystack-ai doc-staleness` |
+
+The `luckystack-ai` commands come from `@luckystack/mcp`. Install it in `devDependencies` before changing the `ai:*` commands.
 
 Remove `"postinstall": "node scripts/aiRefresh.mjs --if-missing"` from `package.json`: production installs (`npm ci --omit=dev`) do not install devDependencies, and `@luckystack/mcp` now runs `refresh --if-missing` in the background on boot.
 

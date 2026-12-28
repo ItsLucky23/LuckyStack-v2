@@ -154,7 +154,11 @@ describe('add login restores the /login guard in the new-page generators (review
   });
 
   it('undoes the --auth=none strip', () => {
-    for (const { rel } of GUARDLESS_GENERATORS) {
+    const shipped = GUARDLESS_GENERATORS.filter(({ rel }) =>
+      fs.existsSync(path.join(TEMPLATE, rel.replace(/^\.luckystack\//, '_dot_luckystack/'))),
+    );
+    expect(shipped.length).toBeGreaterThan(0);
+    for (const { rel } of shipped) {
       const source = path.join(TEMPLATE, rel.replace(/^\.luckystack\//, '_dot_luckystack/'));
       fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
       fs.copyFileSync(source, path.join(root, rel));
@@ -166,7 +170,7 @@ describe('add login restores the /login guard in the new-page generators (review
 
     expect(addLogin({ root, pkg, pkgPath }, { install: false, cliVersion: '0.15.0' }).ok).toBe(true);
 
-    for (const { rel } of GUARDLESS_GENERATORS) {
+    for (const { rel } of shipped) {
       const source = path.join(TEMPLATE, rel.replace(/^\.luckystack\//, '_dot_luckystack/'));
       expect(fs.readFileSync(path.join(root, rel), 'utf8'), rel).toBe(fs.readFileSync(source, 'utf8'));
     }

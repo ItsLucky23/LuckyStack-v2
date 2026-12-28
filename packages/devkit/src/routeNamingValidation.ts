@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT_DIR, isTestFile } from '@luckystack/core';
+import { ROOT_DIR, isTestDirectory, isTestFile } from '@luckystack/core';
 import {
   isVersionedApiFileName,
   isVersionedSyncFileName,
@@ -70,8 +70,11 @@ export const isInsidePrivateRouteSubfolder = (fullPath: string): boolean => {
 //?     consumer co-located with their routes. `isTestFile` (core) is broader
 //?     than devkit's `isRouteTestFile`: `.test.ts` and `.spec.ts`, not just
 //?     `.tests.ts`.
+const isInsideTestDirectory = (fullPath: string): boolean =>
+  normalizePath(fullPath).split('/').some((segment) => isTestDirectory(segment));
+
 export const isRouteSurfaceFile = (fullPath: string): boolean =>
-  !isInsidePrivateRouteSubfolder(fullPath) && !isTestFile(fullPath);
+  !isInsidePrivateRouteSubfolder(fullPath) && !isInsideTestDirectory(fullPath) && !isTestFile(fullPath);
 
 //? Marker checks run on the path BELOW srcDir, with a leading `/` so a marker
 //? directly under srcDir still matches the slash-wrapped segment. The absolute
@@ -97,7 +100,7 @@ const walkRouteFiles = (srcDir: string, dir = srcDir, results: string[] = []): s
     if (isInsidePrivateRouteSubfolder(srcMarkerPath)) continue;
 
     if (entry.isDirectory()) {
-      if (entry.name.startsWith('.') || entry.name === 'node_modules') {
+      if (entry.name.startsWith('.') || entry.name === 'node_modules' || isTestDirectory(entry.name)) {
         continue;
       }
 
