@@ -1,0 +1,268 @@
+//? Regenerates docs/AI_DECISIONS_INDEX.md from docs/decisions/NNNN-slug.md
+//? plus `//? @adr NNNN` reverse tags in source files. Pure-Node ESM.
+
+import { promises as fs, existsSync, realpathSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const safe = async (promise) => {
+  try { return [null, await promise]; } catch (error) { return [error, null]; }
+};
+
+const safeSync = (fn) => {
+  try { return [null, fn()]; } catch (error) { return [error, null]; }
+};
+
+const toPosix = (p) => p.replaceAll("\\", "/");
+
+const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---/;
+
+const parseInlineArray = (raw) => {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("[")) return null;
+  const inner = trimmed.replace(/^\[/, "").replace(/\]$/, "").trim();
+  if (!inner) return [];
+  return inner.split(",").map((s) => s.trim().replace(/^['"]|['"]$/g, "")).filter(Boolean);
+};
+
+const parseFrontmatter = (src) => {
+  const match = src.match(FRONTMATTER_RE);
+  if (!match) return null;
+  const out = {};
+  for (const line of match[1].split(/\r?\n/)) {
+    const m = line.match(/^([A-Za-z_][\w-]*)\s*:\s*(.*)$/);
+    if (!m) continue;
+    const key = m[1];
+    const rawValue = m[2].trim();
+    const asArray = parseInlineArray(rawValue);
+    out[key] = asArray !== null ? asArray : rawValue.replace(/^['"]|['"]$/g, "");
+  }
+  return out;
+};
+
+const extractSection = (src, heading) => {
+  const re = new RegExp(`^##\\s+${heading}\\s*$([\\s\\S]*?)(?=^##\\s|$(?![\\r\\n]))`, "mi");
+  const m = src.match(re);
+  if (!m) return null;
+  const body = m[1].trim();
+  if (!body) return null;
+  const paragraph = [];
+  for (const line of body.split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t) { if (paragraph.length > 0) break; else continue; }
+    paragraph.push(t.replace(/^[-*]\s*/, ""));
+  }
+  return paragraph.length > 0 ? paragraph.join(" ") : null;
+};
+
+const DECISION_FILE_RE = /^(\d{4})-([A-Za-z0-9][A-Za-z0-9-]*)\.md$/;
+
+const scanDecisions = async (repoRoot) => {
+  const decisionsDir = path.join(repoRoot, "docs", "decisions");
+  const [readErr, entries] = await safe(fs.readdir(decisionsDir, { withFileTypes: true }));
+  if (readErr) return [];
+  const rows = [];
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const fm = entry.name.match(DECISION_FILE_RE);
+    if (!fm) continue;
+    const number = fm[1];
+    if (number === "0000") continue;
+    const abs = path.join(decisionsDir, entry.name);
+    const [err, src] = await safe(fs.readFile(abs, "utf8"));
+    if (err || src === null) continue;
+    const front = parseFrontmatter(src) ?? {};
+    rows.push({
+      number,
+      slug: fm[2],
+      file: toPosix(path.relative(repoRoot, abs)),
+      name: typeof front.name === "string" ? front.name : "",
+      title: typeof front.title === "string" ? front.title : fm[2].replaceAll("-", " "),
+      status: typeof front.status === "string" ? front.status : "accepted",
+      date: typeof front.date === "string" ? front.date : "",
+      deciders: Array.isArray(front.deciders) ? front.deciders : [],
+      tags: Array.isArray(front.tags) ? front.tags : [],
+      supersedes: Array.isArray(front.supersedes) ? front.supersedes : [],
+      relates: Array.isArray(front.relates) ? front.relates : [],
+      decision: extractSection(src, "Decision"),
+    });
+  }
+  return rows.sort((a, b) => a.number.localeCompare(b.number));
+};
+
+const ADR_TAG_RE = /@adr\s+(\d{1,4})/g;
+const SOURCE_ROOTS = ["src", "packages", "server", "shared", "scripts"];
+const SOURCE_EXT_RE = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
+
+const scanAdrRefs = async (repoRoot) => {
+  const refs = new Map();
+  const walk = async (dir) => {
+    const [, entries] = await safe(fs.readdir(dir, { withFileTypes: true }));
+    if (!entries) return;
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === "node_modules" || entry.name === "dist" || entry.name.startsWith(".")) continue;
+        await walk(full);
+      } else if (SOURCE_EXT_RE.test(entry.name) && !entry.name.endsWith(".generated.ts")) {
+        const [, src] = await safe(fs.readFile(full, "utf8"));
+        if (!src) continue;
+        const head = src.split(/\r?\n/).slice(0, 40).join("\n");
+        for (const m of head.matchAll(ADR_TAG_RE)) {
+          const padded = m[1].padStart(4, "0");
+          if (!refs.has(padded)) refs.set(padded, new Set());
+          refs.get(padded).add(toPosix(path.relative(repoRoot, full)));
+        }
+      }
+    }
+  };
+  for (const root of SOURCE_ROOTS) await walk(path.join(repoRoot, root));
+  const out = new Map();
+  for (const [num, set] of [...refs.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    out.set(num, [...set].sort());
+  }
+  return out;
+};
+
+const escapeCell = (value) => String(value ?? "").replaceAll("|", "\\|").replaceAll(/\r?\n/g, " ").trim();
+
+const STATUS_BADGE = {
+  proposed: "🟡 proposed",
+  accepted: "🟢 accepted",
+  superseded: "⚪ superseded",
+  deprecated: "🔴 deprecated",
+};
+
+const renderTable = (header, rows) => {
+  if (rows.length === 0) return "_(none)_";
+  const out = [];
+  out.push(`| ${header.join(" | ")} |`);
+  out.push(`| ${header.map(() => "---").join(" | ")} |`);
+  for (const row of rows) out.push(`| ${row.map(escapeCell).join(" | ")} |`);
+  return out.join("\n");
+};
+
+const protocolPath = (repoRoot) => (
+  existsSync(path.join(repoRoot, "docs", "DECISION_MEMORY_PROTOCOL.md"))
+    ? "docs/DECISION_MEMORY_PROTOCOL.md"
+    : "docs/luckystack/DECISION_MEMORY_PROTOCOL.md"
+);
+
+const buildDocument = (repoRoot, rows, refs) => {
+  const protocol = protocolPath(repoRoot);
+  const parts = [];
+  parts.push("# Decision Index");
+  parts.push("");
+  parts.push("> Auto-generated by `luckystack-ai decisions` (`@luckystack/mcp`) — regenerate via `npm run ai:decisions`.");
+  parts.push("> Hand edits will be overwritten — edit the decision files in `docs/decisions/` instead.");
+  parts.push(">");
+  parts.push("> The committed, team-shareable record of **why** this project is the way it is (and why");
+  parts.push("> rejected alternatives were rejected). Read this at session start; open a decision file for");
+  parts.push("> the full Context / Decision / Rejected-alternatives / Consequences. Distinct from");
+  parts.push("> `branch-logs/` (what happened, per-prompt) and project rules in the root `AGENTS.md`.");
+  parts.push(`> The AI records decisions automatically during sessions. See \`${protocol}\`.`);
+  parts.push("");
+  parts.push(`## Decisions (${rows.length})`);
+  parts.push("");
+  if (rows.length === 0) {
+    parts.push(`_(none yet — the AI records the first durable decision automatically when one is made. See \`docs/decisions/0000-template.md\` + \`${protocol}\`.)_`);
+    parts.push("");
+    return parts.join("\n");
+  }
+  parts.push(
+    renderTable(
+      ["#", "Title", "Status", "Tags", "Supersedes", "File"],
+      rows.map((r) => [
+        r.number,
+        r.title,
+        STATUS_BADGE[r.status] ?? r.status,
+        r.tags.length ? r.tags.join(", ") : "—",
+        r.supersedes.length ? r.supersedes.join(", ") : "—",
+        `\`${r.file}\``,
+      ]),
+    ),
+  );
+  parts.push("");
+  parts.push("## Summaries");
+  parts.push("");
+  for (const r of rows) {
+    const meta = [
+      `**${r.number}**`,
+      r.status,
+      r.tags.length ? `tags: ${r.tags.join(", ")}` : null,
+      r.date || null,
+    ].filter(Boolean).join(" · ");
+    parts.push(`### ${r.number} — ${r.title}`);
+    parts.push("");
+    parts.push(meta);
+    parts.push("");
+    parts.push(r.decision ? r.decision : "_(no Decision section found — fill it in)_");
+    parts.push("");
+    const governed = refs.get(r.number) ?? [];
+    if (governed.length > 0) {
+      parts.push(`**Governs** (\`//? @adr ${r.number}\`): ${governed.map((f) => `\`${f}\``).join(", ")}`);
+      parts.push("");
+    }
+    parts.push(`→ \`${r.file}\``);
+    parts.push("");
+  }
+
+  parts.push("## Code governed by decisions");
+  parts.push("");
+  parts.push("> Reverse links from a `//? @adr NNNN` tag in source back to the ADR that explains it.");
+  parts.push("> Add the tag atop a file that embodies a deliberate decision so a future change can't undo it blindly.");
+  parts.push("");
+  const reverseRows = [];
+  for (const [num, files] of refs.entries()) {
+    const row = rows.find((r) => r.number === num);
+    const title = row ? row.title : "_(unknown ADR — tag references a missing decision file)_";
+    for (const f of files) reverseRows.push([`\`${f}\``, num, title]);
+  }
+  reverseRows.sort((a, b) => a[0].localeCompare(b[0]));
+  if (reverseRows.length === 0) {
+    parts.push("_(none yet — tag a file with `//? @adr NNNN` to record which decision governs it.)_");
+  } else {
+    parts.push(renderTable(["File", "ADR", "Decision"], reverseRows));
+  }
+  parts.push("");
+  return parts.join("\n");
+};
+
+export const run = async (repoRoot = process.cwd()) => {
+  const outputFile = path.join(repoRoot, "docs", "AI_DECISIONS_INDEX.md");
+  const rows = await scanDecisions(repoRoot);
+  const refs = await scanAdrRefs(repoRoot);
+  const document = buildDocument(repoRoot, rows, refs);
+
+  const [mkErr] = await safe(fs.mkdir(path.dirname(outputFile), { recursive: true }));
+  if (mkErr) {
+    console.error(`[ai:decisions] failed to ensure docs directory: ${mkErr.message}`);
+    return 1;
+  }
+  const [writeErr] = await safe(fs.writeFile(outputFile, document, "utf8"));
+  if (writeErr) {
+    console.error(`[ai:decisions] failed to write ${outputFile}: ${writeErr.message}`);
+    return 1;
+  }
+  console.log(`[ai:decisions] generated ${toPosix(path.relative(repoRoot, outputFile))} (${rows.length} decision${rows.length === 1 ? "" : "s"})`);
+  return 0;
+};
+
+const isDirectRun = () => {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return path.resolve(entry) === fileURLToPath(import.meta.url);
+  }
+};
+
+if (isDirectRun()) {
+  const [runErr, code] = await safe(run(process.cwd()));
+  if (runErr) {
+    safeSync(() => console.error(`[ai:decisions] fatal: ${runErr.stack ?? runErr.message ?? runErr}`));
+    process.exit(1);
+  }
+  if (code !== 0) process.exit(code);
+}

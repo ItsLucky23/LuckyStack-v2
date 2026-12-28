@@ -38,10 +38,12 @@
     }
   },
   "bin": {
-    "luckystack-mcp": "dist/index.js"
+    "luckystack-mcp": "dist/index.js",
+    "luckystack-ai": "ai/cli.mjs"
   },
   "files": [
     "dist",
+    "ai",
     "README.md",
     "AGENTS.md",
     "CHANGELOG.md",

@@ -1,0 +1,4 @@
+{
+  "dirs": ["src", "server", "shared", "functions", "luckystack"],
+  "files": ["config.ts", "config.ports.ts", "deploy.config.ts", "services.config.ts"]
+}

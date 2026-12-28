@@ -16,9 +16,11 @@
 //? part of the AI-context-layers-before-rag decision. The examples + runbooks
 //? tools it also introduced were retired again (superseding ADR).
 
-import { promises as fs } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -38,7 +40,7 @@ const text = (body: string): { content: { type: 'text'; text: string }[] } => ({
 });
 
 const missing = (artifact: string, regen: string): string =>
-  `${artifact} not found in this project. It is a LOCAL cache (gitignored), rebuilt by \`npm run ai:refresh\` and by \`postinstall\` — generate it now with \`${regen}\`.`;
+  `${artifact} not found in this project. It is a LOCAL cache (gitignored), rebuilt by \`npm run ai:refresh\` and on MCP server boot — generate it now with \`${regen}\`.`;
 
 const bulletList = (items: string[]): string => items.map((i) => `  - ${i}`).join('\n');
 
@@ -380,11 +382,39 @@ server.registerTool(
 // Boot
 // ---------------------------------------------------------------------------
 
+//? Populate missing AI-context caches in the background at server boot (replaces
+//? the consumer `postinstall` hook, which broke `npm ci --omit=dev`). Never
+//? writes to stdout (stdout is the MCP protocol channel) and never fails boot.
+const startBackgroundRefresh = (root: string): void => {
+  const refreshScript = fileURLToPath(new URL('../ai/aiRefresh.mjs', import.meta.url));
+  if (!existsSync(refreshScript)) return;
+  try {
+    const child = spawn(process.execPath, [refreshScript, '--if-missing'], {
+      cwd: root,
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    child.on('error', (error) => {
+      console.error(`[luckystack-mcp] background refresh skipped: ${error.message}`);
+    });
+    child.stderr.on('data', (chunk: Buffer | string) => {
+      const msg = String(chunk).trim();
+      if (msg) console.error(`[luckystack-mcp] ${msg}`);
+    });
+    //? Do not keep the MCP server process alive if the client disconnects.
+    child.unref();
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error);
+    console.error(`[luckystack-mcp] background refresh skipped: ${msg}`);
+  }
+};
+
 const main = async (): Promise<void> => {
+  const root = await projectRoot();
   const transport = new StdioServerTransport();
   await server.connect(transport);
   //? stderr is safe for diagnostics (stdout is the MCP protocol channel).
-  console.error(`[luckystack-mcp] ready (root: ${await projectRoot()})`);
+  console.error(`[luckystack-mcp] ready (root: ${root})`);
+  startBackgroundRefresh(root);
 };
 
 main().catch((error: unknown) => {
