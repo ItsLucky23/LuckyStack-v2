@@ -35,7 +35,7 @@ jobs:
         run: node scripts/lintInvariants.mjs || true
 
       - name: Hand-written doc staleness (report-only)
-        run: node scripts/checkDocStaleness.mjs || true
+        run: node packages/mcp/ai/cli.mjs doc-staleness || true
 
   lint-build-test:
     runs-on: ubuntu-latest

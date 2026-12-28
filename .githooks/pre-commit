@@ -33,7 +33,7 @@ node scripts/lintInvariants.mjs
 
 #? Nudges, never blocking.
 echo "[pre-commit] Checking hand-written doc staleness (report-only)..."
-node scripts/checkDocStaleness.mjs || true
+node packages/mcp/ai/cli.mjs doc-staleness || true
 
 echo "[pre-commit] Checking CHANGELOG completeness (report-only)..."
 node scripts/checkChangelogs.mjs || true
