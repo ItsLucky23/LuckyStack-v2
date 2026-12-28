@@ -1,7 +1,7 @@
 ---
 name: symbol-graph-in-script-not-devkit
 title: Implement the symbol-level call graph in scripts/generateGraph.mjs (typescript package), not in @luckystack/devkit
-status: accepted
+status: superseded
 date: 2026-06-11
 deciders: [mathijs]
 tags: [ai-tooling, graph, devkit, packaging]
