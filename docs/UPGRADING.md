@@ -50,6 +50,8 @@ bundleServer().catch((error) => {
 });
 ```
 
+If your own scripts import `scripts/threadBudget.mjs`, import `@luckystack/devkit/thread-budget` instead before you remove the file.
+
 ## Preserve ownership
 
 - Keep real secrets and database schemas out of automated replacement decisions.

@@ -177,4 +177,22 @@ describe('@luckystack/devkit/bundle', () => {
     expect(workerRun.status, workerRun.stderr).toBe(0);
     expect(JSON.parse(workerRun.stdout.trim())).toEqual({ script: 'docWorker', stamp: 'release-1.2.3' });
   }, 30_000);
+
+  it('names the missing package when the installed server has no overlay subpath', () => {
+    const dir = makeTempApp();
+    fs.rmSync(path.join(dir, 'node_modules', '@luckystack', 'server'));
+    const serverDir = path.join(dir, 'node_modules', '@luckystack', 'server');
+    fs.mkdirSync(serverDir);
+    fs.writeFileSync(path.join(serverDir, 'package.json'), JSON.stringify({ name: '@luckystack/server', exports: { '.': './index.js' } }));
+    fs.writeFileSync(path.join(serverDir, 'index.js'), "console.log('BARREL_LOADED');\n");
+
+    const result = spawnSync(
+      process.execPath,
+      ['--input-type=module', '-e', "import { bundleServer } from '@luckystack/devkit/bundle'; await bundleServer();"],
+      { cwd: dir, encoding: 'utf8' },
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('same version as `@luckystack/devkit`');
+    expect(result.stdout).not.toContain('BARREL_LOADED');
+  });
 });

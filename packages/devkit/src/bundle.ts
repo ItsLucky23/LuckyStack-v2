@@ -59,29 +59,17 @@ const OPTIONAL_PEER_DEPS = [
 ] as const;
 
 const loadOverlayDiscovery = async (root: string): Promise<OverlayModule> => {
-  //? Prefer `@luckystack/server/overlay` (side-effect-free, never loads core's
-  //? env/Redis), resolved from the consumer project root so both installed apps
-  //? and isolated temp fixtures resolve their own `@luckystack/server`.
-  for (const subpath of ['./overlay', '.']) {
-    const resolved = resolveProjectPackageEntry(root, '@luckystack/server', subpath);
-    if (!resolved) continue;
-    try {
-      const mod = (await import(pathToFileURL(resolved).href)) as Partial<OverlayModule>;
-      if (Array.isArray(mod.OVERLAY_ORDER) && typeof mod.collectOverlayEntries === 'function') {
-        return {
-          OVERLAY_ORDER: mod.OVERLAY_ORDER,
-          collectOverlayEntries: mod.collectOverlayEntries,
-        };
-      }
-    } catch {
-      // Try next subpath.
-    }
+  //? Resolved from the project root, so the overlay order always comes from the
+  //? `@luckystack/server` this app runs. No fallback to the main barrel: that
+  //? loads core's Redis handle, which keeps the build process alive.
+  const resolved = resolveProjectPackageEntry(root, '@luckystack/server', './overlay');
+  if (!resolved) {
+    throw new Error(
+      `[@luckystack/devkit/bundle] Could not find \`@luckystack/server/overlay\` from ${root}. `
+      + 'Install `@luckystack/server` in the same version as `@luckystack/devkit`.',
+    );
   }
-
-  throw new Error(
-    `[@luckystack/devkit/bundle] Could not load OVERLAY_ORDER and collectOverlayEntries from \`@luckystack/server\` in ${root}. `
-    + 'Ensure `@luckystack/server` is installed and built.',
-  );
+  return (await import(pathToFileURL(resolved).href)) as OverlayModule;
 };
 
 const collectOverlayFiles = (overlayAbs: string, overlay: OverlayModule): string[] => {

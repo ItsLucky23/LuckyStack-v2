@@ -5,7 +5,7 @@
 //?   - the dev loader (`loader.ts#scanFunctionsFolder`) walked every configured
 //?     `serverFunctionDirs` root and nested by directory;
 //?   - the type-map generator (`typeMap/functionsMeta.ts`) did the same;
-//?   - the PRODUCTION map generator (`scripts/generateServerRequests.ts`) walked
+//?   - the PRODUCTION map generator (`cli/generateServerRequests.ts`) walked
 //?     two hardcoded directories and keyed purely on `path.basename()`.
 //?
 //? The result was a dev/prod divergence that no build step could catch: types
