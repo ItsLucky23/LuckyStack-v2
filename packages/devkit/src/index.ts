@@ -1,4 +1,4 @@
-// Type generation + route validation (consumed by scripts/generate*.ts)
+// Type generation + route validation (consumed by `luckystack-devkit generate-*`)
 export { generateTypeMapFile } from './typeMapGenerator';
 export type { GenerateTypeMapOptions } from './typeMapGenerator';
 export {
@@ -13,11 +13,16 @@ export {
   assertNoDuplicateNormalizedRouteKeys,
   assertValidRouteNaming,
 } from './routeNamingValidation';
+export {
+  assertRouteServicesDeclared,
+  extractServiceFromPath,
+} from './cli/routeServices';
+export type { RouteServicesConfig } from './cli/routeServices';
 
 // Server-function discovery + production-map rendering. Single source of truth
 // for the `functions.*` key paths, shared by the dev loader, the type-map
-// generator, and `scripts/generateServerRequests.ts` so the three can no longer
-// disagree about which modules exist or where they live (ADR 0046).
+// generator, and `luckystack-devkit generate-server-requests` so the three can
+// no longer disagree about which modules exist or where they live (ADR 0046).
 export {
   collectFunctionModules,
   renderFunctionsMap,

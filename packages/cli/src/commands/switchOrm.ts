@@ -48,6 +48,9 @@ export const ORM_SURFACES: Record<DetectedOrm, OrmSurface> = {
     pkgKeys: [],
     trusted: [],
     replaceFiles: SHARED_REPLACE_FILES,
+    //? `scripts/prismaWithSecrets.ts` is no longer in new renders (skip-if-absent
+    //? on switch-to-prisma), but stays listed so switching away on pre-0.22 apps
+    //? still reports it as an unused leftover.
     starterFiles: ['prisma/schema.prisma', 'scripts/prismaWithSecrets.ts'],
   },
   drizzle: {

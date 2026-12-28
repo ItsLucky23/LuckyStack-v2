@@ -78,6 +78,7 @@ describe('collectFileHashes', () => {
     write('compose.yml', 'services: {}');
     write('.dockerignore', 'node_modules');
     write('.env.docker_template', 'PORT=4000');
+    write('scripts/bundleServer.mjs', 'export {}');
     write('scripts/testAll.ts', 'export {}');
 
     const paths = collectFileHashes(dir, isTextByExt).map((entry) => entry.path);

@@ -19,7 +19,8 @@ export const extractServiceFromPath = (workspaceRelativePath: string): string =>
   if (segments.length > 1 && (segments[1] === '_api' || segments[1] === '_sync')) {
     return 'system';
   }
-  return segments[1] || 'system';
+  const firstSegment = segments[1];
+  return firstSegment && firstSegment.length > 0 ? firstSegment : 'system';
 };
 
 /**

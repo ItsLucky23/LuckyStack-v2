@@ -6,10 +6,15 @@
 //?
 //? LUCKYSTACK_MAX_THREADS overrides the default (all available cores), e.g. on
 //? a shared CI runner or a dev box that also runs other work.
+//?
+//? CRITICAL: never import `@luckystack/core` here. This module is imported by
+//? fast CLI wrappers (`run-parallel`, `with-threads`), `vitest.config.ts`, and
+//? `buildPackages.mjs` and must stay side-effect-free.
+
 import os from 'node:os';
 import process from 'node:process';
 
-export const getThreadBudget = () => {
+export const getThreadBudget = (): number => {
   const raw = Number.parseInt(process.env.LUCKYSTACK_MAX_THREADS ?? '', 10);
   return Number.isInteger(raw) && raw > 0 ? raw : os.availableParallelism();
 };
@@ -17,7 +22,7 @@ export const getThreadBudget = () => {
 //? Split `total` threads over concurrent tools in proportion to `weights`
 //? (largest remainder). Every tool gets at least one thread, so with more tools
 //? than threads the sum is the tool count, the smallest budget that can run them.
-export const splitThreads = (total, weights) => {
+export const splitThreads = (total: number, weights: readonly number[]): number[] => {
   const weightSum = weights.reduce((sum, weight) => sum + weight, 0);
   const exact = weights.map((weight) => (total * weight) / weightSum);
   const shares = exact.map((value) => Math.max(1, Math.floor(value)));
@@ -27,16 +32,20 @@ export const splitThreads = (total, weights) => {
   //? largest shares.
   while (spare < 0) {
     const largest = shares.indexOf(Math.max(...shares));
-    if (shares[largest] <= 1) break;
-    shares[largest] -= 1;
+    const current = shares[largest];
+    if (current === undefined || current <= 1) break;
+    shares[largest] = current - 1;
     spare += 1;
   }
   const byRemainder = exact
     .map((value, index) => ({ index, remainder: value - Math.floor(value) }))
-    .sort((a, b) => b.remainder - a.remainder);
+    .toSorted((a, b) => b.remainder - a.remainder);
   for (const { index } of byRemainder) {
     if (spare <= 0) break;
-    shares[index] += 1;
+    const current = shares[index];
+    if (current !== undefined) {
+      shares[index] = current + 1;
+    }
     spare -= 1;
   }
   return shares;
@@ -46,7 +55,7 @@ export const splitThreads = (total, weights) => {
 //? honour GOMAXPROCS, Rust tools (Vite's Rolldown, Tailwind's scanner,
 //? Lightning CSS) honour RAYON_NUM_THREADS, and LuckyStack's own scripts and
 //? configs read LUCKYSTACK_MAX_THREADS.
-export const threadEnv = (threads) => ({
+export const threadEnv = (threads: number): NodeJS.ProcessEnv => ({
   ...process.env,
   LUCKYSTACK_MAX_THREADS: String(threads),
   GOMAXPROCS: String(threads),

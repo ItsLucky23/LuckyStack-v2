@@ -1,6 +1,6 @@
 {
   "name": "@luckystack/core",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "private": false,
   "publishConfig": {
     "access": "public",
@@ -52,6 +52,10 @@
     "./eslint": {
       "types": "./dist/eslint/index.d.ts",
       "import": "./dist/eslint/index.js"
+    },
+    "./test-files": {
+      "types": "./dist/testFileConvention.d.ts",
+      "import": "./dist/testFileConvention.js"
     },
     "./typemap": {
       "types": "./dist/apiTypeStubs.d.ts"

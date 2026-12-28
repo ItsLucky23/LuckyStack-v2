@@ -5,6 +5,18 @@ All notable changes to `@luckystack/devkit` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.22.0] - 2026-12-29
+
+### Added
+
+- `luckystack-devkit` build and utility subcommands (ADR 0096):
+  - `generate-artifacts [preset...]`, `generate-type-maps`, and `generate-server-requests [preset...]`: replace the copied `scripts/generateArtifacts.ts`, `scripts/generateTypeMaps.ts`, `scripts/generateServerRequests.ts`, and `scripts/routeServices.ts`. `generate-artifacts` keeps the shared single-Program pass, applies the thread budget, and re-execs through `tsx` only when a router `presetLoader.ts` is present.
+  - `prisma <args...>`: replaces the copied `scripts/prismaWithSecrets.ts` wrapper (ADR 0017). Instead of toggling a commented block in a copied script, it loads env files and the app's `config.ts` at runtime, resolves pointers via `@luckystack/secret-manager` whenever `secretManager.url` is set (failing clearly if the package is not installed), and spawns `prisma` without passing user arguments through an unquoted shell.
+  - `run-parallel` and `with-threads`: replace `scripts/runParallel.mjs`, `scripts/withThreads.mjs`, and `scripts/threadBudget.mjs` without loading `@luckystack/core` or `tsx`, preserving weighted thread splitting, `{threads}` substitution, memory/thread caps, and full log flushing before exit.
+- `@luckystack/devkit/bundle` side-effect-free subpath exporting `bundleServer(options)` (with `define`, `external`, `entries`, and `alias` options). Uses `@luckystack/server/overlay` directly instead of copied overlay fallbacks, handles the generated overlay entry and optional router bundle inside the package, and declares `esbuild` as a devkit dependency.
+- `@luckystack/devkit/thread-budget` side-effect-free subpath exporting `getThreadBudget`, `splitThreads`, and `threadEnv`.
+- `assertRouteServicesDeclared` and `extractServiceFromPath` exported from `@luckystack/devkit`.
+
 ## [0.21.0] - 2026-12-28
 
 ### Added

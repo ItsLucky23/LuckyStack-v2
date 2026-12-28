@@ -5,6 +5,13 @@ All notable changes to `create-luckystack-app` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.22.0] - 2026-12-29
+
+### Changed
+
+- Scaffolded `package.json` commands (`generateArtifacts`, `lint`, `verify`, `prisma:generate`, `prisma:db:push`, `prisma:migrate:dev`) now invoke `luckystack-devkit` subcommands; `scripts/generateArtifacts.ts`, `scripts/generateTypeMaps.ts`, `scripts/generateServerRequests.ts`, `scripts/routeServices.ts`, `scripts/prismaWithSecrets.ts`, `scripts/runParallel.mjs`, `scripts/withThreads.mjs`, and `scripts/threadBudget.mjs` are no longer copied into new projects (ADR 0096).
+- `scripts/bundleServer.mjs` is now a short app-owned file calling `bundleServer()` from `@luckystack/devkit/bundle`, delivered once and excluded from `.luckystack/scaffold.json` so `luckystack update` leaves project-specific bundle steps untouched.
+
 ## [0.21.0] - 2026-12-28
 
 ### Changed

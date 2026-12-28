@@ -1,11 +1,11 @@
 //? `luckystack add secret-manager` / `remove` — mirror of the scaffolder's
-//? `wireSecretManager`: adds @luckystack/secret-manager AND uncomments the three
+//? `wireSecretManager`: adds @luckystack/secret-manager AND uncomments the
 //? enable-later blocks the template ships (the `secretManager` slot in config.ts,
-//? the `initSecretManager` block in server/server.ts, and the identical block in
-//? scripts/prismaWithSecrets.ts so the `prisma:*` scripts resolve pointers, plus a
-//? mikro-orm project's scripts/mikroOrmSchema.ts). It stays dormant until
+//? the `initSecretManager` block in server/server.ts, a mikro-orm project's
+//? scripts/mikroOrmSchema.ts, and for pre-0.22 apps still carrying it,
+//? scripts/prismaWithSecrets.ts). It stays dormant until
 //? LUCKYSTACK_SECRET_MANAGER_URL is set, so the project still boots without an
-//? external secret server. Remove re-comments both blocks + drops the dep.
+//? external secret server. Remove re-comments the blocks + drops the dep.
 //? Edits are best-effort (idempotent): a project already in the target shape skips.
 
 import fs from 'node:fs';
@@ -86,8 +86,8 @@ export const addSecretManager = (project: ConsumerProject, options: AddOptions):
   if (tryEdit(project.root, 'server/server.ts', SERVER_COMMENTED, SERVER_ACTIVE)) {
     console.log('• uncommented the initSecretManager block in server/server.ts');
   }
-  //? Same enable-later block lives in scripts/prismaWithSecrets.ts so the
-  //? `prisma:*` scripts resolve DATABASE_URL pointers before running prisma.
+  //? Pre-0.22 apps may still carry scripts/prismaWithSecrets.ts instead of
+  //? `luckystack-devkit prisma`; keep toggling its block when present.
   if (tryEdit(project.root, 'scripts/prismaWithSecrets.ts', SERVER_COMMENTED, SERVER_ACTIVE)) {
     console.log('• uncommented the secret-resolution block in scripts/prismaWithSecrets.ts');
   }

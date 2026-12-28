@@ -40,6 +40,7 @@ const APP_OWNED_FILES = new Set([
   'compose.yml',
   '.dockerignore',
   '.env.docker_template',
+  'scripts/bundleServer.mjs',
   'scripts/testAll.ts',
 ]);
 const APP_OWNED_PREFIXES = ['.github/', 'docker/'] as const;

@@ -32,6 +32,9 @@
       "@luckystack/core/client": [
         "./packages/core/src/client.ts"
       ],
+      "@luckystack/core/test-files": [
+        "./packages/core/src/testFileConvention.ts"
+      ],
       "@luckystack/core/typemap": [
         "./packages/core/src/apiTypeStubs.ts"
       ],
@@ -52,6 +55,12 @@
       ],
       "@luckystack/devkit": [
         "./packages/devkit/src/index.ts"
+      ],
+      "@luckystack/devkit/bundle": [
+        "./packages/devkit/src/bundle.ts"
+      ],
+      "@luckystack/devkit/thread-budget": [
+        "./packages/devkit/src/threadBudget.ts"
       ],
       "@luckystack/email": [
         "./packages/email/src/index.ts"
@@ -74,6 +83,9 @@
       "@luckystack/server": [
         "./packages/server/src/index.ts"
       ],
+      "@luckystack/server/overlay": [
+        "./packages/server/src/overlay.ts"
+      ],
       "@luckystack/secret-manager": [
         "./packages/secret-manager/src/index.ts"
       ]
@@ -87,7 +99,6 @@
   "include": [
     "vite.config.ts",
     "config.ts",
-    "scripts/prismaWithSecrets.ts",
     "scripts/verifyOrmWireProjection.ts",
     "scripts/cluster.ts",
     "scripts/resolveTestBaseUrl.ts",
