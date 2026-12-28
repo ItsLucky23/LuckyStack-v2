@@ -22,17 +22,6 @@
     "lint": "node scripts/withThreads.mjs --mb-per-thread 2048 --max-threads 3 eslint \"src/**/*.{ts,tsx}\" \"server/**/*.ts\" --cache --cache-location .eslintcache --ignore-pattern \"**/*.generated.*\" --ignore-pattern \"server/prod/**\" --concurrency {threads}",
     "typecheck": "npm run generateArtifacts && node node_modules/@typescript/native/bin/tsc --noEmit",
     "verify": "npm run generateArtifacts && node scripts/runParallel.mjs \"4:npm run lint\" \"2:node node_modules/@typescript/native/bin/tsc --noEmit\" \"vite build && node scripts/bundleServer.mjs\"",
-    "ai:capabilities": "node scripts/generateAiCapabilities.mjs",
-    "ai:project-index": "node scripts/generateProjectIndex.mjs",
-    "ai:decisions": "node scripts/generateDecisionsIndex.mjs",
-    "ai:lessons": "node scripts/generateLessonsIndex.mjs",
-    "ai:product": "node scripts/generateProductOverview.mjs",
-    "ai:graph": "node scripts/generateGraph.mjs",
-    "ai:lint": "node scripts/lintInvariants.mjs",
-    "ai:doc-staleness": "node scripts/checkDocStaleness.mjs",
-    "ai:eval": "node eval/scoreEval.mjs",
-    "ai:refresh": "node scripts/aiRefresh.mjs",
-    "ai:check-ids": "node scripts/checkRecordIds.mjs",
     "generateArtifacts": "node scripts/withThreads.mjs tsx --tsconfig tsconfig.server.json scripts/generateArtifacts.ts",
     "test": "npm run generateArtifacts && tsx --tsconfig tsconfig.server.json scripts/testAll.ts",
     "scaffold:test": "node scripts/scaffoldRouteTest.mjs",
@@ -43,9 +32,7 @@
     "docker:check": "luckystack docker check",
     "prisma:generate": "tsx --tsconfig tsconfig.server.json scripts/prismaWithSecrets.ts generate",
     "prisma:db:push": "tsx --tsconfig tsconfig.server.json scripts/prismaWithSecrets.ts db push",
-    "prisma:migrate:dev": "tsx --tsconfig tsconfig.server.json scripts/prismaWithSecrets.ts migrate dev",
-    "help": "node scripts/help.mjs",
-    "postinstall": "node scripts/aiRefresh.mjs --if-missing"
+    "prisma:migrate:dev": "tsx --tsconfig tsconfig.server.json scripts/prismaWithSecrets.ts migrate dev"
   },
   "dependencies": {
     "@luckystack/api": "^{{LUCKYSTACK_VERSION}}",

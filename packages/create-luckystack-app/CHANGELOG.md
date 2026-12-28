@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **AI-context generators moved to `@luckystack/mcp` (`luckystack-ai`).** When AI instructions are enabled, scaffolds add `@luckystack/mcp` to `devDependencies` and wire `ai:*` commands to `luckystack-ai <command>` instead of copying seven generator scripts into `scripts/`. When AI instructions are off (`--no-ai-docs`), `ai:*` commands, `@luckystack/mcp`, `eval/`, `luckystack.ai.json`, `docs/decisions/`, and `docs/lessons/` are omitted cleanly.
+
+### Removed
+
+- **Template `postinstall` script** (`node scripts/aiRefresh.mjs --if-missing`), which broke `npm ci --omit=dev` in production Docker builds; `@luckystack/mcp` now populates missing caches in the background at boot.
+- **No longer shipped to new apps:** `scripts/lintInvariants.mjs`, `scripts/checkRecordIds.mjs`, `scripts/generateProductOverview.mjs`, `scripts/help.mjs`, `luckystack.invariants.json`, `.githooks/pre-commit`, and the `ai:lint`, `ai:check-ids`, `ai:product`, `help`, and `prepare` npm scripts. See `docs/luckystack/UPGRADING.md` ("Scripts that moved into packages") for upgrade steps.
+
 ### Fixed
 
 - A new project passes `npm run lint` again with `typescript-eslint` 8.79, which reports a redundant type annotation in `MultiSelectDropdown.tsx`.
