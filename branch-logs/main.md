@@ -1655,3 +1655,13 @@ PR #9 kreeg om een verwante reden nooit CI: `pull_request` draait tegen `refs/pu
 **Release.** De 17 pakketten zijn met `npm trust github` aan `publish.yml` gekoppeld. PR #23 gemerged op GitHub `main` als `89f6b11`, daarna `ci` groen, tag `v0.20.1` en `publish.yml` run 51281389844 groen. Registry 17/17, `latest` = 0.20.1, uitgever "GitHub Actions" met SLSA-provenance. Bevat ook PR #22: `runParallel.mjs` schrijft het hele CI-log weg.
 
 **Files:** `branch-logs/{main,INDEX}.md`. Tag `v0.20.1`.
+
+## 2026-12-29 00:13 — v0.21.0 gepubliceerd
+
+**User prompt (summary):** issue #24 en de gekopieerde scripts oppakken en uitbrengen, in drie releases (werk op `feat/dev-runtime-flag` en `feat/scaffold-tools-in-devkit`, zie die logs).
+
+**Release.** PR #25 (runtime van de dev-server, `c78fb23f`) en PR #26 (scaffoldtools en updater, `e2382bf9`) gemerged op GitHub `main`, daarna `ci` 4/4 groen, tag `v0.21.0` en `publish.yml` run 52405034497 groen. Registry 17/17, `latest` = 0.21.0.
+
+**Open.** 0.22.0 (genereren, bundelen en Prisma-start naar packages) en 0.23.0 (AI-scripts naar `@luckystack/mcp`).
+
+**Files:** `branch-logs/{main,INDEX}.md`. Tag `v0.21.0`.
