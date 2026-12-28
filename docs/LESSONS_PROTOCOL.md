@@ -16,4 +16,4 @@ Use `docs/lessons/0000-template.md` for a committed `NNNN-slug.md`. Keep frontma
 
 Body sections: **What happened**, **Root cause**, **How to avoid**. Explain why the obvious diagnosis failed, not how the present fix is implemented. Use source/history pointers rather than pasted code; the pitfall should outlive the fix.
 
-Numbers are identities: never shift or reuse published numbers. See [DECISION_MEMORY_PROTOCOL.md](DECISION_MEMORY_PROTOCOL.md) for collision reasoning. Refresh the ignored index with `npm run ai:lessons` and verify identities/backreferences with `npm run ai:check-ids -- --backrefs`.
+Numbers are identities: never shift or reuse published numbers. See [DECISION_MEMORY_PROTOCOL.md](DECISION_MEMORY_PROTOCOL.md) for collision reasoning. Refresh the ignored index with `npm run ai:lessons` and verify record numbers and backreferences before committing.

@@ -28,7 +28,7 @@ Accepted decisions are immutable in substance. For a changed choice, create a ne
 
 ## 7. Capture timing
 
-Follow `AGENTS.md`: sparring is write-free, implementation keeps an in-session buffer, wrap-up writes the batch autonomously. A deviation not yet agreed with the user remains gated. Refresh with `npm run ai:decisions` after capture; the pre-commit checks do not author records or regenerate the cache for you.
+Follow `AGENTS.md`: sparring is write-free, implementation keeps an in-session buffer, wrap-up writes the batch autonomously. A deviation not yet agreed with the user remains gated. Refresh with `npm run ai:decisions` after capture; git hooks do not author records or regenerate the cache for you.
 
 ## 8. Missing-memory backfill
 
@@ -42,7 +42,7 @@ A cache refresh cannot make an outdated decision current. Handle changed policy 
 
 Never reuse or shift published numbers. Different slugs can make duplicate-number additions merge without a conflict; later renumbering can silently redirect references to a real but wrong decision. On collision, move the unmerged record and its own references to a free number; keep published identities fixed.
 
-Run `npm run ai:check-ids -- --backrefs`. A valid reference number is necessary but cannot prove a reference means the correct decision; inspect provenance when resolving a collision.
+Check for duplicate numbers and dangling references before committing. A valid reference number is necessary but cannot prove a reference means the correct decision; inspect provenance when resolving a collision.
 
 ## 11. Point, do not paste
 

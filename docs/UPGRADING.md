@@ -23,6 +23,30 @@ Do not silently enable new features. Explain relevant security additions and bre
 6. Adopt only the optional features the user selected. Use the CLI for new packages; separately review configuration, schema and secret prerequisites for features within an already-installed package. Never infer migration permission from an upgrade request.
 7. Regenerate artifacts and run the project's lint, build and unit-test gates. Verify changed flows, including failure/denial behaviour, in an authorized test environment.
 
+## Scripts that moved into packages
+
+`luckystack update` never edits `package.json`. After upgrading `@luckystack/mcp`, update your `ai:*` scripts to call the package bin directly, and remove the local script copies once `luckystack update` marks them with `.removed`:
+
+| Script | Old command | New command |
+| --- | --- | --- |
+| `ai:refresh` | `node scripts/aiRefresh.mjs` | `luckystack-ai refresh` |
+| `ai:capabilities` | `node scripts/generateAiCapabilities.mjs` | `luckystack-ai capabilities` |
+| `ai:project-index` | `node scripts/generateProjectIndex.mjs` | `luckystack-ai project-index` |
+| `ai:decisions` | `node scripts/generateDecisionsIndex.mjs` | `luckystack-ai decisions` |
+| `ai:lessons` | `node scripts/generateLessonsIndex.mjs` | `luckystack-ai lessons` |
+| `ai:graph` | `node scripts/generateGraph.mjs` | `luckystack-ai graph` |
+| `ai:doc-staleness` | `node scripts/checkDocStaleness.mjs` | `luckystack-ai doc-staleness` |
+
+Remove `"postinstall": "node scripts/aiRefresh.mjs --if-missing"` from `package.json`: production installs (`npm ci --omit=dev`) do not install devDependencies, and `@luckystack/mcp` now runs `refresh --if-missing` in the background on boot.
+
+No longer shipped to new apps (existing copies stay untouched until you remove them after `luckystack update` writes `.removed` notices):
+
+- `scripts/lintInvariants.mjs`, `luckystack.invariants.json` (`ai:lint`)
+- `scripts/checkRecordIds.mjs` (`ai:check-ids`)
+- `scripts/generateProductOverview.mjs` (`ai:product` — page intent is in `docs/AI_PROJECT_INDEX.md` and product intent in `docs/PRODUCT.md`)
+- `scripts/help.mjs` (`help`)
+- `.githooks/pre-commit` (`prepare`)
+
 ## Preserve ownership
 
 - Keep real secrets and database schemas out of automated replacement decisions.
