@@ -5,6 +5,16 @@ All notable changes to `@luckystack/devkit` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `luckystack-dev --runtime=<node|bun>` sets the runtime of the dev server, regardless of the tool that launches it. Without the flag nothing changes. If the chosen runtime is not installed, the supervisor stops with an error (ADR 0095, issue #24).
+
+### Changed
+
+- The supervisor's start log also names why it uses that runtime.
+
 ## [0.20.0] - 2026-12-22
 
 ### Added

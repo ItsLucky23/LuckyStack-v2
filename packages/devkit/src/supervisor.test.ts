@@ -47,10 +47,12 @@ describe('resolveChildSpawn — runtime honouring', () => {
   //? Imported lazily behind the import-only flag: this module is an ENTRY and
   //? would otherwise boot a real server (spawn + chokidar) on import.
   let resolveChildSpawn: typeof import('./supervisor').resolveChildSpawn;
+  let parseRuntimeFlag: typeof import('./supervisor').parseRuntimeFlag;
+  let findRuntimeBinary: typeof import('./supervisor').findRuntimeBinary;
 
   beforeAll(async () => {
     process.env.LUCKYSTACK_SUPERVISOR_IMPORT_ONLY = 'true';
-    ({ resolveChildSpawn } = await import('./supervisor'));
+    ({ resolveChildSpawn, parseRuntimeFlag, findRuntimeBinary } = await import('./supervisor'));
   });
 
   const BUN_BINARY = String.raw`C:\tools\bun\bun.exe`;
@@ -59,6 +61,8 @@ describe('resolveChildSpawn — runtime honouring', () => {
   const ENTRY = String.raw`C:\proj\server\server.ts`;
 
   const baseInput = (overrides: Partial<ResolveChildSpawnInput> = {}): ResolveChildSpawnInput => ({
+    requestedRuntime: undefined,
+    findBinary: () => null,
     isBun: false,
     execPath: NODE_BINARY,
     npmUserAgent: 'npm/11.6.1 node/v22.14.0 win32 x64 workspaces/false',
@@ -78,6 +82,7 @@ describe('resolveChildSpawn — runtime honouring', () => {
         command: NODE_BINARY,
         args: [TSX_CLI, '--tsconfig', 'tsconfig.server.json', ENTRY],
         runtime: 'node',
+        reason: 'not launched by Bun',
       },
     });
   });
@@ -92,7 +97,7 @@ describe('resolveChildSpawn — runtime honouring', () => {
     );
     expect(result).toEqual({
       ok: true,
-      spec: { command: BUN_BINARY, args: ['--bun', 'run', ENTRY], runtime: 'bun' },
+      spec: { command: BUN_BINARY, args: ['--bun', 'run', ENTRY], runtime: 'bun', reason: 'launched by Bun' },
     });
   });
 
@@ -125,7 +130,7 @@ describe('resolveChildSpawn — runtime honouring', () => {
     );
     expect(result).toEqual({
       ok: true,
-      spec: { command: bunNodeShim, args: [ENTRY], runtime: 'bun' },
+      spec: { command: bunNodeShim, args: [ENTRY], runtime: 'bun', reason: 'supervisor runs on Bun' },
     });
   });
 
@@ -162,7 +167,82 @@ describe('resolveChildSpawn — runtime honouring', () => {
     const result = resolveChildSpawn(baseInput({ tsconfigServerArgs: [] }));
     expect(result).toEqual({
       ok: true,
-      spec: { command: NODE_BINARY, args: [TSX_CLI, ENTRY], runtime: 'node' },
+      spec: { command: NODE_BINARY, args: [TSX_CLI, ENTRY], runtime: 'node', reason: 'not launched by Bun' },
+    });
+  });
+
+  describe('--runtime (ADR 0095)', () => {
+    const bunLaunch = { npmUserAgent: 'bun/1.4.5 npm/? node/v26.3.0 linux x64', npmExecPath: BUN_BINARY };
+
+    it('node wins over a `bun run` launch', () => {
+      expect(resolveChildSpawn(baseInput({ ...bunLaunch, requestedRuntime: 'node' }))).toEqual({
+        ok: true,
+        spec: {
+          command: NODE_BINARY,
+          args: [TSX_CLI, '--tsconfig', 'tsconfig.server.json', ENTRY],
+          runtime: 'node',
+          reason: 'set by --runtime=node',
+        },
+      });
+    });
+
+    it('node starts the real Node binary when the supervisor itself runs on Bun', () => {
+      const result = resolveChildSpawn(baseInput({
+        ...bunLaunch, isBun: true, execPath: BUN_BINARY, requestedRuntime: 'node', findBinary: () => NODE_BINARY,
+      }));
+      expect(result.ok && result.spec.command).toBe(NODE_BINARY);
+      expect(result.ok && result.spec.args).toContain(TSX_CLI);
+    });
+
+    it('bun wins over an `npm run` launch, with an absolute entry', () => {
+      expect(resolveChildSpawn(baseInput({ requestedRuntime: 'bun', findBinary: () => BUN_BINARY }))).toEqual({
+        ok: true,
+        spec: { command: BUN_BINARY, args: ['--bun', 'run', ENTRY], runtime: 'bun', reason: 'set by --runtime=bun' },
+      });
+    });
+
+    it.each([
+      ['bun', false, /Bun was not found on PATH/],
+      ['node', true, /Node was not found on PATH/],
+    ] as const)('refuses %s instead of using the other runtime when it is missing', (requestedRuntime, isBun, message) => {
+      const result = resolveChildSpawn(baseInput({ requestedRuntime, isBun }));
+      expect(result.ok ? '' : result.message).toMatch(message);
+    });
+
+    it('reads both spellings, lets the last one win and ignores other arguments', () => {
+      expect(parseRuntimeFlag([])).toEqual({ ok: true, runtime: undefined });
+      expect(parseRuntimeFlag(['--other', '--runtime=node'])).toEqual({ ok: true, runtime: 'node' });
+      expect(parseRuntimeFlag(['--runtime', 'bun'])).toEqual({ ok: true, runtime: 'bun' });
+      expect(parseRuntimeFlag(['--runtime=node', '--runtime=bun'])).toEqual({ ok: true, runtime: 'bun' });
+    });
+
+    it.each([[['--runtime=deno']], [['--runtime=']], [['--runtime']]])('rejects %j', (args) => {
+      expect(parseRuntimeFlag(args).ok).toBe(false);
+    });
+
+    it('skips the fake `node` that Bun puts on PATH', () => {
+      const find = (pathValue: string, links: Record<string, string> = {}) => findRuntimeBinary({
+        runtime: 'node',
+        pathValue,
+        platform: 'linux',
+        fileExists: () => true,
+        realPath: (candidate) => links[candidate] ?? candidate,
+      });
+      expect(find('/tmp/bun-node-1001-a7733435c:/usr/bin')).toBe('/usr/bin/node');
+      expect(find('/usr/local/bun-node-fallback-bin:/usr/bin')).toBe('/usr/bin/node');
+      expect(find('/opt/bin:/usr/bin', { '/opt/bin/node': '/opt/bun/bin/bun' })).toBe('/usr/bin/node');
+      expect(find('/tmp/bun-node-1001-a7733435c')).toBeNull();
+    });
+
+    it('finds the binary behind an npm-installed Bun on Windows', () => {
+      const real = String.raw`C:\npm\node_modules\bun\bin\bun.exe`;
+      expect(findRuntimeBinary({
+        runtime: 'bun',
+        pathValue: String.raw`C:\Windows;C:\npm`,
+        platform: 'win32',
+        fileExists: (candidate) => candidate === real,
+        realPath: (candidate) => candidate,
+      })).toBe(real);
     });
   });
 });

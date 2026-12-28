@@ -94,7 +94,7 @@ export default function MultiSelectDropdown({
   };
 
   const selectedCount = selectedItems.length;
-  let triggerLabel: ReactNode = placeholder;
+  let triggerLabel = placeholder;
   if (selectedCount === 1) {
     const option = options.find((o) => o.sourceItem.id === selectedItems[0].id);
     triggerLabel = option?.selectedItem ?? placeholder;

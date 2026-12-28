@@ -11,7 +11,7 @@
 //? inlined the snapshot into the entry body: ESM imports are hoisted, so
 //? core's side-effect ran BEFORE the snapshot line.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import path from 'node:path';
 import { watch } from 'chokidar';
@@ -108,9 +108,9 @@ const tsconfigServerArgs = existsSync(path.resolve(process.cwd(), 'tsconfig.serv
 //? That lets us tell "the developer typed `bun run`" from "the developer typed
 //? `npm run`", and `npm_execpath` hands us the real bun binary to correct
 //? course with. The CHILD is what actually serves the app, so the child is
-//? where the intended runtime gets honoured. This keeps the promise honest
-//? with NO new runtime choice: no extra script name, no wizard question, no
-//? manifest dimension — `npm run server` stays Node, `bun run server` is Bun.
+//? where the intended runtime gets honoured. By default `npm run server` stays
+//? Node and `bun run server` is Bun; `luckystack-dev --runtime=<node|bun>` is
+//? for a project whose script launcher is not its production runtime (ADR 0095).
 const BUN_BINARY_PATTERN = /(?:^|[\\/])bun(?:\.exe)?$/i;
 
 export type SupervisorRuntime = 'node' | 'bun';
@@ -119,9 +119,69 @@ export interface ChildSpawnSpec {
   command: string;
   args: string[];
   runtime: SupervisorRuntime;
+  /** Why this runtime was picked; shown in the start log. */
+  reason: string;
 }
 
+export type ParseRuntimeFlagResult =
+  | { ok: true; runtime: SupervisorRuntime | undefined }
+  | { ok: false; message: string };
+
+//? The last flag wins, so `npm run server -- --runtime=bun` can override the one
+//? committed in the project's `server` script for a single run.
+export const parseRuntimeFlag = (args: readonly string[]): ParseRuntimeFlagResult => {
+  let runtime: SupervisorRuntime | undefined;
+  for (const [index, arg] of args.entries()) {
+    if (arg !== '--runtime' && !arg.startsWith('--runtime=')) continue;
+    const value = arg === '--runtime' ? args[index + 1] : arg.slice('--runtime='.length);
+    if (value !== 'node' && value !== 'bun') {
+      return { ok: false, message: `Invalid --runtime value "${value ?? ''}". Use --runtime=node or --runtime=bun.` };
+    }
+    runtime = value;
+  }
+  return { ok: true, runtime };
+};
+
+//? `bun --bun` puts a directory with a fake `node` (really Bun) first on PATH;
+//? Bun's Docker images ship a similar one.
+const BUN_NODE_SHIM_DIR_PATTERN = /(?:^|[\\/])bun-node-[^\\/]*$/;
+
+export interface FindRuntimeBinaryInput {
+  runtime: SupervisorRuntime;
+  pathValue: string | undefined;
+  platform: NodeJS.Platform;
+  fileExists: (candidate: string) => boolean;
+  realPath: (candidate: string) => string;
+}
+
+/** The real binary of a runtime on PATH, or `null`. Never returns Bun posing as `node`. */
+export const findRuntimeBinary = ({
+  runtime,
+  pathValue,
+  platform,
+  fileExists,
+  realPath,
+}: FindRuntimeBinaryInput): string | null => {
+  const isWindows = platform === 'win32';
+  const paths = isWindows ? path.win32 : path.posix;
+  for (const dir of (pathValue ?? '').split(paths.delimiter)) {
+    if (!dir || BUN_NODE_SHIM_DIR_PATTERN.test(dir)) continue;
+    const candidates = isWindows ? [paths.join(dir, `${runtime}.exe`)] : [paths.join(dir, runtime)];
+    //? `npm i -g bun` on Windows only puts a `.cmd` on PATH, which `spawn` cannot
+    //? run without a shell. The real binary sits in the package next to it.
+    if (isWindows && runtime === 'bun') candidates.push(paths.join(dir, 'node_modules', 'bun', 'bin', 'bun.exe'));
+    const found = candidates.find((candidate) => fileExists(candidate));
+    if (found === undefined) continue;
+    if (runtime === 'node' && BUN_BINARY_PATTERN.test(realPath(found))) continue;
+    return found;
+  }
+  return null;
+};
+
 export interface ResolveChildSpawnInput {
+  //? From `--runtime`; `undefined` keeps the launcher detection.
+  requestedRuntime: SupervisorRuntime | undefined;
+  findBinary: (runtime: SupervisorRuntime) => string | null;
   //? `'Bun' in globalThis` at the call site — passed in so the branch is testable.
   isBun: boolean;
   execPath: string;
@@ -143,6 +203,8 @@ export type ResolveChildSpawnResult =
   | { ok: false; message: string };
 
 export const resolveChildSpawn = ({
+  requestedRuntime,
+  findBinary,
   isBun,
   execPath,
   npmUserAgent,
@@ -152,13 +214,36 @@ export const resolveChildSpawn = ({
   entry,
   fileExists,
 }: ResolveChildSpawnInput): ResolveChildSpawnResult => {
+  //? An explicit runtime always wins over how the supervisor was launched, and
+  //? never falls back to the other one.
+  if (requestedRuntime !== undefined) {
+    const reason = `set by --runtime=${requestedRuntime}`;
+    const runningRuntime: SupervisorRuntime = isBun ? 'bun' : 'node';
+    const binary = requestedRuntime === runningRuntime ? execPath : findBinary(requestedRuntime);
+    if (binary === null) {
+      const name = requestedRuntime === 'bun' ? 'Bun' : 'Node';
+      return {
+        ok: false,
+        message: `--runtime=${requestedRuntime} is set, but ${name} was not found on PATH. Install ${name}, or change --runtime.`,
+      };
+    }
+    return {
+      ok: true,
+      spec: requestedRuntime === 'node'
+        ? { command: binary, args: [tsxCli, ...tsconfigArgs, entry], runtime: 'node', reason }
+        : { command: binary, args: ['--bun', 'run', entry], runtime: 'bun', reason },
+    };
+  }
+
   //? Already executing under Bun (`bun --bun run server`, or `bun server/server.ts`).
   //? `process.execPath` is then either bun itself or the node-shim Bun injects for
   //? bin scripts — BOTH re-enter Bun (verified on 1.3.14/Windows), so spawning
   //? execPath keeps the child on Bun. tsx is dropped deliberately: Bun compiles
   //? TypeScript natively, so tsx would only add a redundant transpile hop, and
   //? `--tsconfig` is not a Bun flag at all (Bun reads `tsconfig.json` itself).
-  if (isBun) return { ok: true, spec: { command: execPath, args: [entry], runtime: 'bun' } };
+  if (isBun) {
+    return { ok: true, spec: { command: execPath, args: [entry], runtime: 'bun', reason: 'supervisor runs on Bun' } };
+  }
 
   const launchedByBun =
     (npmUserAgent ?? '').startsWith('bun/') || BUN_BINARY_PATTERN.test(npmExecPath ?? '');
@@ -168,7 +253,12 @@ export const resolveChildSpawn = ({
   if (!launchedByBun) {
     return {
       ok: true,
-      spec: { command: execPath, args: [tsxCli, ...tsconfigArgs, entry], runtime: 'node' },
+      spec: {
+        command: execPath,
+        args: [tsxCli, ...tsconfigArgs, entry],
+        runtime: 'node',
+        reason: 'not launched by Bun',
+      },
     };
   }
 
@@ -192,10 +282,23 @@ export const resolveChildSpawn = ({
   //? `entry` MUST be absolute: `bun run <name>` resolves a package.json SCRIPT
   //? before a file, so a relative `server/server.ts` could re-enter the `server`
   //? script and fork-bomb. An absolute path can never be read as a script name.
-  return { ok: true, spec: { command: bunBinary, args: ['--bun', 'run', entry], runtime: 'bun' } };
+  return {
+    ok: true,
+    spec: { command: bunBinary, args: ['--bun', 'run', entry], runtime: 'bun', reason: 'launched by Bun' },
+  };
 };
 
-const resolvedChildSpawn = resolveChildSpawn({
+const runtimeFlag = parseRuntimeFlag(process.argv.slice(2));
+
+const resolvedChildSpawn: ResolveChildSpawnResult = runtimeFlag.ok ? resolveChildSpawn({
+  requestedRuntime: runtimeFlag.runtime,
+  findBinary: (runtime) => findRuntimeBinary({
+    runtime,
+    pathValue: process.env.PATH,
+    platform: process.platform,
+    fileExists: existsSync,
+    realPath: realpathSync,
+  }),
   isBun: 'Bun' in globalThis,
   execPath: process.execPath,
   npmUserAgent: process.env.npm_config_user_agent,
@@ -204,8 +307,7 @@ const resolvedChildSpawn = resolveChildSpawn({
   tsconfigServerArgs,
   entry: path.resolve(process.cwd(), 'server', 'server.ts'),
   fileExists: existsSync,
-});
-
+}) : runtimeFlag;
 
 let childProcess: ChildProcess | null = null;
 let pendingRestart = false;
@@ -230,7 +332,7 @@ export const startChild = () => {
   //? Defensive: `bootSupervisor()` already aborts on an unresolved spawn, so this
   //? is unreachable in practice — it exists to narrow the result type here.
   if (!resolvedChildSpawn.ok) return;
-  const { command: childCommand, args: childArgs, runtime: childRuntime } = resolvedChildSpawn.spec;
+  const { command: childCommand, args: childArgs, runtime: childRuntime, reason: runtimeReason } = resolvedChildSpawn.spec;
   //? The IPC channel carries the child's restart request (`devServerRestart.ts`).
   //? Verified for Node and for Bun on Linux; Bun on Windows is unverified, so it
   //? keeps plain stdio and its dev server falls back to a "restart needed" log.
@@ -253,7 +355,7 @@ export const startChild = () => {
   //? the bug this file guards against, so the runtime must be observable rather
   //? than assumed — a green boot log is exactly what made the old trap invisible.
   console.log(
-    `[Supervisor] Started server process (pid: ${String(spawned.pid)}, runtime: ${childRuntime})`,
+    `[Supervisor] Started server process (pid: ${String(spawned.pid)}, runtime: ${childRuntime}, ${runtimeReason})`,
   );
 
   //? `'error'` and `'exit'` can BOTH fire for a single spawn (a failed spawn
