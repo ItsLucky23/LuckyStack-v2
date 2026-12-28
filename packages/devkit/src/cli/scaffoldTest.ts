@@ -270,6 +270,6 @@ export const customTests: CustomTestCase[] = [
   }
 
   console.log(`[scaffold:test] created ${relTestPath}`);
-  console.log(`[scaffold:test] next: open the file and replace the placeholder with real assertions, then run \`npm run test -- --filter ${routeLabel}\``);
+  console.log(`[scaffold:test] next: open the file and replace the placeholder with real assertions, then run \`npm run test\` with TEST_FILTER=${routeLabel}`);
   return 0;
 };

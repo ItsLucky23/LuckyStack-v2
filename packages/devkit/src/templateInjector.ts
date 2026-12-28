@@ -675,11 +675,10 @@ export type RenderPageTemplateResult =
   | { ok: false; reason: string };
 
 /**
- * Shared page-template pipeline for both the dev injector and `luckystack-devkit
- * scaffold-page`: loads consumer rules, validates page placement via active
- * `RoutingRules`, picks the template kind, resolves content (consumer file ->
- * registered override -> bundled default), strips the lint header and replaces
- * `{{REL_PATH}}`.
+ * Renders a page for `luckystack-devkit scaffold-page` with the same rules,
+ * templates and placeholder replacement as `injectTemplate`. Unlike the
+ * injector it reports a rejected path to the caller: there is no file yet to
+ * write guidance into.
  */
 export const renderPageTemplate = async (
   filePath: string,
