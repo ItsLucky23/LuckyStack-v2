@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   getInputTypeFromFile,
   getSyncClientDataType,
+  getRoutingRules,
   API_VERSION_TOKEN_REGEX,
   SYNC_VERSION_TOKEN_REGEX,
   assertNoDuplicateNormalizedRouteKeys,
@@ -12,7 +13,7 @@ import {
   collectFunctionModules,
   renderFunctionsMap,
 } from '@luckystack/devkit';
-import { ROOT_DIR, getSrcDir, getServerDir } from '@luckystack/core';
+import { ROOT_DIR, getSrcDir, getServerDir, isTestDirectory, isTestFile } from '@luckystack/core';
 import { assertRouteServicesDeclared, extractServiceFromPath, type RouteServicesConfig } from './routeServices';
 
 const normalizePath = (p: string) => p.split(path.sep).join("/");
@@ -22,10 +23,12 @@ const mapApiPagePath = (pagePath?: string): string => {
 };
 
 // Recursively walk dirs to collect _api and _sync files
-const walkSrcFiles = (dir: string, results: string[] = []) => {
+const walkSrcFiles = (dir: string, results: string[] = [], insideMarker = false) => {
   const list = fs.readdirSync(dir);
+  const { apiMarker, syncMarker, privateFolderPrefix, ignore } = getRoutingRules();
   for (const file of list) {
     const fullPath = path.join(dir, file);
+    if (ignore(normalizePath(path.relative(ROOT_DIR, fullPath)))) continue;
     const stat = fs.statSync(fullPath);
 
     if (stat.isDirectory()) {
@@ -34,9 +37,14 @@ const walkSrcFiles = (dir: string, results: string[] = []) => {
       //? route maps — dev still serves it via the live devkit loader. Keeping it
       //? out here is the structural gate so a forgotten manual deletion can't ship
       //? the playground to prod.
-      if (file === 'playground') continue;
-      walkSrcFiles(fullPath, results);
-    } else if (file.endsWith(".ts") && !file.endsWith(".tests.ts") && (fullPath.includes("_api") || fullPath.includes("_sync"))) {
+      if (file === 'playground' || file === 'node_modules' || file.startsWith('.')) continue;
+      if (isTestDirectory(file)) continue;
+      //? Private subfolders inside `_api/` or `_sync/` (e.g. `_lib/`) hold helpers,
+      //? not routes — mirror the dev loader's `isNonRouteDirectory`.
+      if (insideMarker && file.startsWith(privateFolderPrefix)) continue;
+      const nextInsideMarker = insideMarker || file === apiMarker || file === syncMarker;
+      walkSrcFiles(fullPath, results, nextInsideMarker);
+    } else if (insideMarker && file.endsWith(".ts") && !isTestFile(file)) {
       results.push(fullPath);
     }
   }
@@ -146,7 +154,9 @@ const run = async () => {
     //? call site after auth + input validation. `auth` is loosely typed because
     //? consumers can extend `AuthProps` via module augmentation.
     let apiMap = "export const apis: Record<string, { auth: Record<string, unknown>, main: (...args: unknown[]) => unknown, rateLimit?: number | false, httpMethod?: 'GET' | 'POST' | 'PUT' | 'DELETE', inputType?: string, inputTypeFilePath?: string, validation?: 'strict' | 'relaxed' | { input: 'skip' | 'strict' }, errorFormatter?: (...args: unknown[]) => unknown }> = {\n";
-    let syncMap = "export const syncs: Record<string, { main: (...args: unknown[]) => unknown, auth: Record<string, unknown>, inputType?: string, inputTypeFilePath?: string, validation?: 'strict' | 'relaxed' | { input: 'skip' | 'strict' }, errorFormatter?: (...args: unknown[]) => unknown }> = {\n";
+    //? `_server` sync entries are handler descriptor objects while `_client`
+    //? entries are bare `main` functions — match the runtime shape both emit.
+    let syncMap = "export const syncs: Record<string, { main: (...args: unknown[]) => unknown, auth: Record<string, unknown>, inputType?: string, inputTypeFilePath?: string, validation?: 'strict' | 'relaxed' | { input: 'skip' | 'strict' }, errorFormatter?: (...args: unknown[]) => unknown } | ((...args: unknown[]) => unknown)> = {\n";
 
     let apiCount = 0;
     let syncCount = 0;
@@ -161,15 +171,15 @@ const run = async () => {
       const importPath = "../../" + workspaceRelativePath.replace(/\.ts$/, "");
 
       // API
-      if (normalized.includes("_api/")) {
-        const varName = `api${apiCount++}`;
-        apiImports.push(`import * as ${varName} from '${importPath}';`);
-
+      if (normalized.includes("/_api/")) {
         const match = normalized.match(/src\/(?:(.+?)\/)?_api\/(.+)\.ts$/i);
         if (!match) return;
         const [_, pagePath, apiNameWithVersion] = match;
         const versionMatch = apiNameWithVersion.match(API_VERSION_TOKEN_REGEX);
         if (!versionMatch) return;
+
+        const varName = `api${apiCount++}`;
+        apiImports.push(`import * as ${varName} from '${importPath}';`);
 
         const version = `v${versionMatch[1]}`;
         const apiName = apiNameWithVersion.replace(API_VERSION_TOKEN_REGEX, '');
@@ -179,7 +189,7 @@ const run = async () => {
       }
 
       // Sync
-      if (normalized.includes("_sync/")) {
+      if (normalized.includes("/_sync/")) {
         const match = normalized.match(/src\/(?:(.+?)\/)?_sync\/(.+)\.ts$/i);
         if (!match) return;
         const [_, pagePath, syncNameWithVersion] = match;
@@ -194,7 +204,7 @@ const run = async () => {
         if (kind === 'client') {
           const varName = `syncClient${syncCount++}`;
           syncImports.push(`import * as ${varName} from '${importPath}';`);
-          syncMap += `  "${routeKey}_client": ${varName}.main,\n`;
+          syncMap += `  "${routeKey}_client": (${varName} as Record<string, unknown>).main as (...args: unknown[]) => unknown,\n`;
         }
 
         if (kind === 'server') {
