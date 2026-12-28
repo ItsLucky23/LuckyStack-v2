@@ -4,6 +4,7 @@
 
 | Branch | Ticket(s) | Last updated | Status | Entries |
 |---|---|---|---|---|
+| feat/build-tools-in-devkit | (none) | 2026-12-29 00:24 | active — release v0.22.0. Genereren, bundelen, Prisma-start en parallel draaien komen uit `luckystack-devkit`; `scripts/bundleServer.mjs` is een kort bestand van de app (ADR 0096) | 1 |
 | feat/scaffold-tools-in-devkit | (none) | 2026-12-28 23:55 | merged 2026-12-29 — PR #26, release v0.21.0. `luckystack-devkit scaffold-page/scaffold-test`, routegenerator-fixes, update laat CI/Docker met rust (ADR 0096) | 1 |
 | feat/dev-runtime-flag | (none) | 2026-12-28 23:00 | merged 2026-12-28 — PR #25. `luckystack-dev --runtime=<node\|bun>` sets the dev server's runtime (issue #24, ADR 0095) | 1 |
 | chore/npm-trusted-publishing | (none) | 2026-12-23 08:45 | merged 2026-12-23 — PR #23, release v0.20.1. `publish.yml` publiceert via npm trusted publishing, zonder `NPM_TOKEN` (ADR 0094) | 1 |

@@ -1,6 +1,6 @@
 {
   "name": "@luckystack/devkit",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "private": false,
   "publishConfig": {
     "access": "public",
@@ -65,7 +65,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@luckystack/core": "^0.21.0",
+    "@luckystack/core": "^0.22.0",
     "chokidar": "^5.0.0",
     "dotenv": "^17.0.0",
     "esbuild": "^0.27.0",
