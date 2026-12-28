@@ -67,6 +67,23 @@ describe('collectFileHashes', () => {
     for (const entry of entries) expect(entry.sha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it('excludes app-owned CI, Docker, and test-runner files from the manifest', () => {
+    write('src/page.tsx', 'export {}');
+    write('.github/workflows/ci.yml', 'name: ci');
+    write('.gitlab-ci.yml', 'stages: [test]');
+    write('Dockerfile', 'FROM node:22');
+    write('docker/start.sh', '#!/bin/sh');
+    write('docker/nginx.conf', 'events {}');
+    write('compose.yaml', 'services: {}');
+    write('compose.yml', 'services: {}');
+    write('.dockerignore', 'node_modules');
+    write('.env.docker_template', 'PORT=4000');
+    write('scripts/testAll.ts', 'export {}');
+
+    const paths = collectFileHashes(dir, isTextByExt).map((entry) => entry.path);
+    expect(paths).toEqual(['src/page.tsx']);
+  });
+
   it('produces identical hashes for identical content (pristine detection)', () => {
     write('a.ts', 'export const x = 1;\n');
     const first = collectFileHashes(dir, isTextByExt);

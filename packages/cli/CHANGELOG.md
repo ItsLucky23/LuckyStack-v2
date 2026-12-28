@@ -5,6 +5,18 @@ All notable changes to `@luckystack/cli` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `luckystack update` reports framework changes to `package.json` (`scripts`, `dependencies`, `devDependencies`) in the update report and a short console summary—including old/new values, whether the app still matches the old value or customized it, and new/dropped keys (ignoring `@luckystack/*` `^x.y.z` bumps). Without a base render, it compares app script entries referencing removed `scripts/...` files against the fresh render.
+
+### Changed
+
+- Both scopes of `luckystack update` treat CI, Docker, and test-runner starter files (`.github/**`, `.gitlab-ci.yml`, `Dockerfile`, `docker/**`, `compose.yaml`, `compose.yml`, `.dockerignore`, `.env.docker_template`, `scripts/testAll.ts`) as app-owned after delivery—never added, overwritten, merged, sidecarred, or `.removed`-marked.
+- `.removed` markers for retired files under `scripts/` instruct changing the `package.json` commands that use the script (via the update report) before deleting it.
+- Auth reconfiguration preview text no longer mentions `scripts/scaffoldPage.mjs` for new projects while still updating legacy `scripts/scaffoldPage.mjs` files in apps scaffolded before 0.21.
+
 ## [0.19.0] - 2026-12-07
 
 ### Changed

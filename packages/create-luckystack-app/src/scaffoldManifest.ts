@@ -28,7 +28,24 @@ export const SCAFFOLD_MANIFEST_FILE = 'scaffold.json';
 //? would make the committed manifest an offline-guessing oracle).
 const EXCLUDED_DIRS = new Set(['node_modules', '.git']);
 const EXCLUDED_FILES = new Set(['.env', '.env.local', '.secret-manager-token']);
-const APP_INSTRUCTION_FILES = new Set(['AGENTS.md', 'CLAUDE.md']);
+//? Delivered once by the scaffolder and app-owned afterwards (ADR 0092): never
+//? tracked in `.luckystack/scaffold.json` so `luckystack update` leaves them
+//? alone in both scopes.
+const APP_OWNED_FILES = new Set([
+  'AGENTS.md',
+  'CLAUDE.md',
+  '.gitlab-ci.yml',
+  'Dockerfile',
+  'compose.yaml',
+  'compose.yml',
+  '.dockerignore',
+  '.env.docker_template',
+  'scripts/testAll.ts',
+]);
+const APP_OWNED_PREFIXES = ['.github/', 'docker/'] as const;
+
+const isAppOwnedPath = (relative: string): boolean =>
+  APP_OWNED_FILES.has(relative) || APP_OWNED_PREFIXES.some((prefix) => relative.startsWith(prefix));
 
 export interface ScaffoldManifestFileEntry {
   /** Project-relative path with forward slashes (stable across OSes). */
@@ -78,7 +95,7 @@ export const collectFileHashes = (
       }
       if (!entry.isFile()) continue;
       if (EXCLUDED_FILES.has(entry.name)) continue;
-      if (APP_INSTRUCTION_FILES.has(relative)) continue;
+      if (isAppOwnedPath(relative)) continue;
       if (relative === `${SCAFFOLD_MANIFEST_DIR}/${SCAFFOLD_MANIFEST_FILE}`) continue;
       entries.push({
         path: relative,
