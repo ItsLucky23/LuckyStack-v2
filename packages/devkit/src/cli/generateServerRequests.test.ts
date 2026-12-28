@@ -1,4 +1,4 @@
-//? Regression test for `scripts/generateServerRequests.ts` (root + template):
+//? Regression test for `luckystack-devkit generate-server-requests`:
 //?   a. `syncs` map types and emits `_client` sync entries cleanly so `tsc --noEmit`
 //?      passes when a project has client sync handlers.
 //?   b. Test files (`.test.ts`, `.tests.ts`, `.spec.ts`) and test directories
@@ -13,8 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
-const TEMPLATE = path.join(REPO_ROOT, 'packages', 'create-luckystack-app', 'template');
+const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
 
 let workspace = '';
 vi.mock('@luckystack/core', async (importOriginal) => {
@@ -84,18 +83,6 @@ const FIXTURE: Record<string, string> = {
   'src/items/_sync/_lib/syncHelper.ts': 'export const noop = (): void => {};\n',
 };
 
-const runGenerateServerRequests = async (): Promise<number> => {
-  vi.resetModules();
-  const exited = new Promise<number>((resolve) => {
-    vi.spyOn(process, 'exit').mockImplementation((code) => {
-      resolve(Number(code ?? 0));
-      return undefined as never;
-    });
-  });
-  await import(/* @vite-ignore */ path.join(TEMPLATE, 'scripts', 'generateServerRequests.ts'));
-  return exited;
-};
-
 beforeAll(() => {
   workspace = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ls-gen-server-req-')));
   for (const [file, content] of Object.entries(FIXTURE)) {
@@ -104,7 +91,6 @@ beforeAll(() => {
   }
   fs.mkdirSync(path.join(workspace, 'server/prod'), { recursive: true });
   vi.spyOn(process, 'cwd').mockReturnValue(workspace);
-  vi.spyOn(process, 'argv', 'get').mockReturnValue(['node', 'generateServerRequests.ts']);
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
 });
 
@@ -113,9 +99,11 @@ afterAll(() => {
   fs.rmSync(workspace, { recursive: true, force: true });
 });
 
-describe('generateServerRequests', () => {
+describe('generate-server-requests', () => {
   it('emits valid typed output for sync clients and excludes helpers, test files, and test directories', async () => {
-    expect(await runGenerateServerRequests()).toBe(0);
+    vi.resetModules();
+    const { runGenerateServerRequests } = await import('./generateServerRequests');
+    expect(await runGenerateServerRequests([])).toBe(0);
 
     const generatedPath = path.join(workspace, 'server', 'prod', 'generatedApis.default.ts');
     const output = fs.readFileSync(generatedPath, 'utf8');

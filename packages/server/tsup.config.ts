@@ -1,7 +1,7 @@
 ﻿import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: ['src/index.ts', 'src/parseArgv.ts'],
+  entry: ['src/index.ts', 'src/overlay.ts', 'src/parseArgv.ts'],
   format: ['esm'],
   //? Declarations come from `tsc -b tsconfig.packages.json`; clean keeps them.
   dts: false,

@@ -1,6 +1,6 @@
 # Packaging architecture
 
-<!-- @covers packages/server/src, packages/cli/src, packages/create-luckystack-app/src, scripts/generateServerRequests.ts -->
+<!-- @covers packages/server/src, packages/cli/src, packages/create-luckystack-app/src, packages/devkit/src -->
 
 LuckyStack ships composable packages and a consumer-owned application. A package manifest is authoritative for exports and dependencies; source and tests are authoritative for runtime behavior. Hand-written architecture docs explain boundaries and reasons, not a parallel package or generated-file inventory. See [`PACKAGE_OVERVIEW.md`](./PACKAGE_OVERVIEW.md) for choosing packages.
 

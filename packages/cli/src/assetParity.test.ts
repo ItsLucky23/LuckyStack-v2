@@ -169,20 +169,11 @@ describe('secret-manager block parity (CLI ↔ scaffolder)', () => {
     expect(scaffolder.includes(literalBody('SERVER_ACTIVE'))).toBe(true);
   });
 
-  //? The same enable-later block ALSO lives in the template's
-  //? scripts/prismaWithSecrets.ts (so `prisma:*` resolves DATABASE_URL pointers).
-  //? add/remove toggle it with the CLI's SERVER_COMMENTED/SERVER_ACTIVE strings, so
-  //? the shipped template file must contain the COMMENTED form verbatim, and the
-  //? scaffolder must uncomment that same file for a `--secret-manager` scaffold.
-  it('template scripts/prismaWithSecrets.ts ships the CLI SERVER_COMMENTED block verbatim', () => {
-    const wrapper = normalize(
-      readFileSync(path.join(TEMPLATE_ROOT, 'scripts', 'prismaWithSecrets.ts'), 'utf8'),
-    );
-    expect(wrapper.includes(literalBody('SERVER_COMMENTED'))).toBe(true);
-  });
-
-  it('scaffolder wireSecretManager uncomments scripts/prismaWithSecrets.ts', () => {
-    expect(scaffolder.includes("'scripts/prismaWithSecrets.ts'")).toBe(true);
+  //? Pre-0.22 apps may still carry `scripts/prismaWithSecrets.ts` (replaced by
+  //? `luckystack-devkit prisma` in 0.22). Keep the CLI toggle intact so
+  //? `add/remove secret-manager` still handles those existing projects.
+  it('CLI addSecretManager keeps toggling scripts/prismaWithSecrets.ts for existing apps', () => {
+    expect(cliSrc.includes("'scripts/prismaWithSecrets.ts'")).toBe(true);
   });
 
   //? A mikro-orm scaffold's scripts/mikroOrmSchema.ts used to import the package
@@ -193,7 +184,7 @@ describe('secret-manager block parity (CLI ↔ scaffolder)', () => {
     expect(script.includes(literalBody('SERVER_COMMENTED'))).toBe(true);
     expect(script.includes("import('@luckystack/secret-manager')")).toBe(true);
     expect(script.replaceAll(literalBody('SERVER_COMMENTED'), '').includes('@luckystack/secret-manager\')')).toBe(false);
-    expect(scaffolder.includes("'scripts/mikroOrmSchema.ts']")).toBe(true);
+    expect(scaffolder.includes("'scripts/mikroOrmSchema.ts'")).toBe(true);
   });
 });
 

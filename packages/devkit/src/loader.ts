@@ -140,7 +140,7 @@ export const initializeAll = async () => {
 
   //? Soft-warn on duplicate page routes — DON'T throw on startup so a
   //? misplaced page.tsx doesn't block the entire dev server. The build
-  //? path (typeMapGenerator + scripts/generateServerRequests) DOES throw,
+  //? path (typeMapGenerator + generateServerRequests) DOES throw,
   //? so collisions still block release. Same dev-vs-build escalation as
   //? page-placement warnings in `src/main.tsx getRoutes()`.
   const pageRouteIssues = collectDuplicatePageRoutes(getSrcDir());

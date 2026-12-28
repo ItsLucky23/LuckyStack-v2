@@ -76,6 +76,7 @@ describe('isSafeSurfacePath', () => {
   it('accepts the framework-owned bucket and rejects user code', () => {
     expect(isSafeSurfacePath('AGENTS.md')).toBe(false);
     expect(isSafeSurfacePath('CLAUDE.md')).toBe(false);
+    expect(isSafeSurfacePath('scripts/bundleServer.mjs')).toBe(false);
     expect(isSafeSurfacePath('scripts/testAll.ts')).toBe(false);
     expect(isSafeSurfacePath('docs/luckystack/AGENTS.md')).toBe(true);
     expect(isSafeSurfacePath('docs/luckystack/ARCHITECTURE_API.md')).toBe(true);
@@ -136,6 +137,7 @@ describe('isUpdatablePath (ADR 0025 --app scope)', () => {
         'compose.yml',
         '.dockerignore',
         '.env.docker_template',
+        'scripts/bundleServer.mjs',
         'scripts/testAll.ts',
       ]) {
         expect(isUpdatablePath(appOwned, scope), appOwned).toBe(false);
@@ -826,11 +828,13 @@ describe.each(['framework', 'app'] as const)('app-owned CI/Docker/testAll files 
       'compose.yml',
       '.dockerignore',
       '.env.docker_template',
+      'scripts/bundleServer.mjs',
       'scripts/testAll.ts',
     ];
-    //? Consumer keeps custom Dockerfile + scripts/testAll.ts + compose.yml (and
+    //? Consumer keeps custom Dockerfile + scripts/bundleServer.mjs + scripts/testAll.ts + compose.yml (and
     //? deleted compose.yaml / .gitlab-ci.yml). Legacy manifest tracked all of them.
     write(consumerDir, 'Dockerfile', 'FROM custom:1\n');
+    write(consumerDir, 'scripts/bundleServer.mjs', '// custom bundler\n');
     write(consumerDir, 'scripts/testAll.ts', '// custom test runner\n');
     write(consumerDir, 'compose.yml', 'services: { own: {} }\n');
     manifestFor(
@@ -857,6 +861,7 @@ describe.each(['framework', 'app'] as const)('app-owned CI/Docker/testAll files 
 
     //? Existing custom files untouched, deleted files NOT re-added, no .new / .removed markers
     expect(fs.readFileSync(path.join(consumerDir, 'Dockerfile'), 'utf8')).toBe('FROM custom:1\n');
+    expect(fs.readFileSync(path.join(consumerDir, 'scripts/bundleServer.mjs'), 'utf8')).toBe('// custom bundler\n');
     expect(fs.readFileSync(path.join(consumerDir, 'scripts/testAll.ts'), 'utf8')).toBe('// custom test runner\n');
     expect(fs.readFileSync(path.join(consumerDir, 'compose.yml'), 'utf8')).toBe('services: { own: {} }\n');
     expect(fs.existsSync(path.join(consumerDir, 'compose.yaml'))).toBe(false);

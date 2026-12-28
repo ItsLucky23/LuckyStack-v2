@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Template `postinstall` script** (`node scripts/aiRefresh.mjs --if-missing`), which broke `npm ci --omit=dev` in production Docker builds; `@luckystack/mcp` now populates missing caches in the background at boot.
 - **No longer shipped to new apps:** `scripts/lintInvariants.mjs`, `scripts/checkRecordIds.mjs`, `scripts/generateProductOverview.mjs`, `scripts/help.mjs`, `luckystack.invariants.json`, `.githooks/pre-commit`, and the `ai:lint`, `ai:check-ids`, `ai:product`, `help`, and `prepare` npm scripts. See `docs/luckystack/UPGRADING.md` ("Scripts that moved into packages") for upgrade steps.
 
+## [0.22.0] - 2026-12-29
+
+### Changed
+
+- Scaffolded `package.json` commands (`generateArtifacts`, `lint`, `verify`, `prisma:generate`, `prisma:db:push`, `prisma:migrate:dev`) now invoke `luckystack-devkit` subcommands; `scripts/generateArtifacts.ts`, `scripts/generateTypeMaps.ts`, `scripts/generateServerRequests.ts`, `scripts/routeServices.ts`, `scripts/prismaWithSecrets.ts`, `scripts/runParallel.mjs`, `scripts/withThreads.mjs`, and `scripts/threadBudget.mjs` are no longer copied into new projects (ADR 0096).
+- `scripts/bundleServer.mjs` is now a short app-owned file calling `bundleServer()` from `@luckystack/devkit/bundle`, delivered once and excluded from `.luckystack/scaffold.json` so `luckystack update` leaves project-specific bundle steps untouched.
+
 ## [0.21.0] - 2026-12-28
 
 ### Changed

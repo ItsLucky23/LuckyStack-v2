@@ -28,7 +28,7 @@ import { getParsedBundles } from './argv';
 type RuntimeMapRecord = Record<string, unknown>;
 
 /**
- * The shape that the generated maps module must export. `scripts/generateServerRequests.ts`
+ * The shape that the generated maps module must export. `luckystack-devkit generate-server-requests`
  * emits exactly this shape: `{ apis, syncs, functions }` where each value is a
  * `Record<string, Handler>`. Consumers can import this type to validate their
  * generated file in CI or type-check the `loadGenerated` callback return.
@@ -99,7 +99,7 @@ export interface ProdRuntimeMapsLoaderOptions {
    * Called once per preset per process lifetime; the result is cached.
    *
    * The resolved module must have shape `{ apis, syncs, functions }` (the
-   * shape `scripts/generateServerRequests.ts` emits — see
+   * shape `luckystack-devkit generate-server-requests` emits — see
    * {@link GeneratedRuntimeMapsModule}). A mis-shaped module logs a warning
    * and results in every route for that preset returning `notFound`.
    *

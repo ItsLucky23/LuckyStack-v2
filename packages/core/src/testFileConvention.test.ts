@@ -1,22 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-import { isTestFile, isTestDirectory, TEST_FILE_PATTERN } from './testFileConvention';
-
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-
-//? The two server bundlers are plain `.mjs` build scripts that must run on a
-//? fresh checkout, BEFORE `@luckystack/core` has a dist to import. They
-//? therefore carry an inline copy of this pattern as a fallback. That copy is
-//? exactly the kind of duplicate that silently drifts — a hardcoded overlay
-//? list in the same file once dropped the `cron` slot from production — so pin
-//? it here, the same way OVERLAY_ORDER is pinned.
-const BUNDLERS = [
-  'scripts/bundleServer.mjs',
-  'packages/create-luckystack-app/template/scripts/bundleServer.mjs',
-];
+import { isTestFile, isTestDirectory } from './testFileConvention';
 
 describe('isTestFile', () => {
   it('matches the test suffixes a runner would pick up', () => {
@@ -54,16 +38,4 @@ describe('isTestDirectory', () => {
     expect(isTestDirectory('helpers')).toBe(false);
     expect(isTestDirectory('tests')).toBe(false);
   });
-});
-
-describe('bundler fallback parity', () => {
-  for (const relativePath of BUNDLERS) {
-    it(`${relativePath} inlines the same pattern as core`, () => {
-      const source = fs.readFileSync(path.join(REPO_ROOT, relativePath), 'utf8');
-      const match = /const FALLBACK_TEST_FILE_PATTERN = (\/.*\/[a-z]*);/.exec(source);
-
-      expect(match, 'FALLBACK_TEST_FILE_PATTERN not found — did the bundler stop guarding this?').toBeTruthy();
-      expect(match?.[1]).toBe(TEST_FILE_PATTERN.toString());
-    });
-  }
 });

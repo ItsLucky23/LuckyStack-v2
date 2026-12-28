@@ -1,29 +1,31 @@
-/// <reference types="node" />
+//? `luckystack-devkit generate-server-requests [preset...]` — emit
+//? `server/prod/generatedApis.<preset>.ts` from the project's `_api/`, `_sync/`,
+//? and server-function directories.
 
-import fs from "node:fs";
-import path from "node:path";
-import {
-  getInputTypeFromFile,
-  getSyncClientDataType,
-  getRoutingRules,
-  API_VERSION_TOKEN_REGEX,
-  SYNC_VERSION_TOKEN_REGEX,
-  assertNoDuplicateNormalizedRouteKeys,
-  assertValidRouteNaming,
-  collectFunctionModules,
-  renderFunctionsMap,
-} from '@luckystack/devkit';
-import { ROOT_DIR, getSrcDir, getServerDir, isTestDirectory, isTestFile } from '@luckystack/core';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { ROOT_DIR, getSrcDir, getServerDir, isTestDirectory, isTestFile, tryCatch } from '@luckystack/core';
+import { getInputTypeFromFile, getSyncClientDataType } from '../typeMap/extractors';
+import { getRoutingRules } from '../routingRules';
+import { API_VERSION_TOKEN_REGEX, SYNC_VERSION_TOKEN_REGEX } from '../routeConventions';
+import { assertNoDuplicateNormalizedRouteKeys, assertValidRouteNaming } from '../routeNamingValidation';
+import { collectFunctionModules, renderFunctionsMap } from '../functionRegistry';
 import { assertRouteServicesDeclared, extractServiceFromPath, type RouteServicesConfig } from './routeServices';
 
-const normalizePath = (p: string) => p.split(path.sep).join("/");
+const USAGE = `Usage: luckystack-devkit generate-server-requests [preset...]
+
+Generate server/prod/generatedApis.<preset>.ts for each requested preset
+(or all presets from services.config.ts, or 'default' without a router config).`;
+
+const normalizePath = (p: string): string => p.split(path.sep).join('/');
 
 const mapApiPagePath = (pagePath?: string): string => {
   return pagePath && pagePath.length > 0 ? pagePath : 'system';
 };
 
 // Recursively walk dirs to collect _api and _sync files
-const walkSrcFiles = (dir: string, results: string[] = [], insideMarker = false) => {
+const walkSrcFiles = (dir: string, results: string[] = [], insideMarker = false): string[] => {
   const list = fs.readdirSync(dir);
   const { apiMarker, syncMarker, privateFolderPrefix, ignore } = getRoutingRules();
   for (const file of list) {
@@ -44,7 +46,7 @@ const walkSrcFiles = (dir: string, results: string[] = [], insideMarker = false)
       if (insideMarker && file.startsWith(privateFolderPrefix)) continue;
       const nextInsideMarker = insideMarker || file === apiMarker || file === syncMarker;
       walkSrcFiles(fullPath, results, nextInsideMarker);
-    } else if (insideMarker && file.endsWith(".ts") && !isTestFile(file)) {
+    } else if (insideMarker && file.endsWith('.ts') && !isTestFile(file)) {
       results.push(fullPath);
     }
   }
@@ -74,20 +76,18 @@ interface PresetPlan {
 
 const DEFAULT_PRESET_NAME = 'default';
 
-const loadPresetPlan = async (): Promise<PresetPlan> => {
-  const servicesConfigPath = path.join(process.cwd(), 'services.config.ts');
-  const presetLoaderPath = path.join(process.cwd(), 'server', 'config', 'presetLoader.ts');
+const loadPresetPlan = async (requestedArgs: readonly string[], cwd: string): Promise<PresetPlan> => {
+  const servicesConfigPath = path.join(cwd, 'services.config.ts');
+  const presetLoaderPath = path.join(cwd, 'server', 'config', 'presetLoader.ts');
   const hasRouterConfig = fs.existsSync(servicesConfigPath) && fs.existsSync(presetLoaderPath);
 
   if (!hasRouterConfig) {
     return { presets: [DEFAULT_PRESET_NAME], servicesForPreset: () => null, servicesConfig: null };
   }
 
-  //? Non-literal specifier so `tsc` doesn't try to resolve `presetLoader` (which
-  //? is absent in a base, no-router install). At runtime tsx resolves it fine
-  //? because the file exists in this branch.
-  const loaderSpecifier = ['..', 'server', 'config', 'presetLoader'].join('/');
-  const loader = (await import(loaderSpecifier)) as {
+  //? Resolve from the consumer project root (not relative to @luckystack/devkit)
+  //? via file URL so tsx/Bun loads the project's TypeScript presetLoader.
+  const loader = (await import(pathToFileURL(presetLoaderPath).href)) as {
     loadBuildConfig: () => { services: RouteServicesConfig };
     validatePresetsAndServices: (config: unknown) => void;
     resolveRequestedPresets: (requested: string[], config: unknown) => string[];
@@ -96,8 +96,7 @@ const loadPresetPlan = async (): Promise<PresetPlan> => {
 
   const buildConfig = loader.loadBuildConfig();
   loader.validatePresetsAndServices(buildConfig);
-  const requestedArgs = process.argv.slice(2);
-  const presets = loader.resolveRequestedPresets(requestedArgs, buildConfig);
+  const presets = loader.resolveRequestedPresets([...requestedArgs], buildConfig);
   return {
     presets,
     servicesForPreset: (presetName: string) => loader.getServicesForPreset(presetName, buildConfig),
@@ -105,11 +104,11 @@ const loadPresetPlan = async (): Promise<PresetPlan> => {
   };
 };
 
-// --------------------
-// Build
-// --------------------
-const run = async () => {
-  const plan = await loadPresetPlan();
+export const generateServerRequests = async (
+  requestedArgs: readonly string[] = [],
+  cwd: string = process.cwd(),
+): Promise<void> => {
+  const plan = await loadPresetPlan(requestedArgs, cwd);
 
   const srcDir = getSrcDir();
   assertValidRouteNaming({
@@ -121,7 +120,7 @@ const run = async () => {
     context: 'generating server request maps for build',
   });
 
-  const rawSrcFiles = walkSrcFiles(srcDir).map(normalizePath).sort();
+  const rawSrcFiles = walkSrcFiles(srcDir).map((file) => normalizePath(file)).toSorted();
   //? Before filtering per preset: a route whose service no preset takes would
   //? otherwise be skipped silently and exist only in dev.
   if (plan.servicesConfig) {
@@ -162,26 +161,27 @@ const run = async () => {
     let syncCount = 0;
 
     // Process API + Sync
-    rawSrcFiles.forEach((normalized) => {
+    for (const normalized of rawSrcFiles) {
       const workspaceRelativePath = normalizePath(path.relative(ROOT_DIR, normalized));
       const serviceName = extractServiceFromPath(workspaceRelativePath);
 
-      if (allowedServices !== null && !allowedServices.includes(serviceName)) return;
+      if (allowedServices !== null && !allowedServices.includes(serviceName)) continue;
 
-      const importPath = "../../" + workspaceRelativePath.replace(/\.ts$/, "");
+      const importPath = '../../' + workspaceRelativePath.replace(/\.ts$/, '');
 
       // API
-      if (normalized.includes("/_api/")) {
-        const match = normalized.match(/src\/(?:(.+?)\/)?_api\/(.+)\.ts$/i);
-        if (!match) return;
-        const [_, pagePath, apiNameWithVersion] = match;
-        const versionMatch = apiNameWithVersion.match(API_VERSION_TOKEN_REGEX);
-        if (!versionMatch) return;
+      if (normalized.includes('/_api/')) {
+        const match = /src\/(?:(.+?)\/)?_api\/(.+)\.ts$/i.exec(normalized);
+        if (!match) continue;
+        const [, pagePath, apiNameWithVersion] = match;
+        if (!apiNameWithVersion) continue;
+        const versionMatch = API_VERSION_TOKEN_REGEX.exec(apiNameWithVersion);
+        if (!versionMatch) continue;
 
-        const varName = `api${apiCount++}`;
+        const varName = `api${String(apiCount++)}`;
         apiImports.push(`import * as ${varName} from '${importPath}';`);
 
-        const version = `v${versionMatch[1]}`;
+        const version = `v${versionMatch[1] ?? ''}`;
         const apiName = apiNameWithVersion.replace(API_VERSION_TOKEN_REGEX, '');
         const routeKey = `api/${mapApiPagePath(pagePath)}/${apiName}/${version}`;
 
@@ -189,32 +189,33 @@ const run = async () => {
       }
 
       // Sync
-      if (normalized.includes("/_sync/")) {
-        const match = normalized.match(/src\/(?:(.+?)\/)?_sync\/(.+)\.ts$/i);
-        if (!match) return;
-        const [_, pagePath, syncNameWithVersion] = match;
-        const syncMatch = syncNameWithVersion.match(SYNC_VERSION_TOKEN_REGEX);
-        if (!syncMatch) return;
+      if (normalized.includes('/_sync/')) {
+        const match = /src\/(?:(.+?)\/)?_sync\/(.+)\.ts$/i.exec(normalized);
+        if (!match) continue;
+        const [, pagePath, syncNameWithVersion] = match;
+        if (!syncNameWithVersion) continue;
+        const syncMatch = SYNC_VERSION_TOKEN_REGEX.exec(syncNameWithVersion);
+        if (!syncMatch) continue;
 
         const kind = syncMatch[1];
-        const version = `v${syncMatch[2]}`;
+        const version = `v${syncMatch[2] ?? ''}`;
         const syncName = syncNameWithVersion.replace(SYNC_VERSION_TOKEN_REGEX, '');
         const routeKey = pagePath ? `sync/${pagePath}/${syncName}/${version}` : `sync/${syncName}/${version}`;
 
         if (kind === 'client') {
-          const varName = `syncClient${syncCount++}`;
+          const varName = `syncClient${String(syncCount++)}`;
           syncImports.push(`import * as ${varName} from '${importPath}';`);
           syncMap += `  "${routeKey}_client": (${varName} as Record<string, unknown>).main as (...args: unknown[]) => unknown,\n`;
         }
 
         if (kind === 'server') {
-          const varName = `syncServer${syncCount++}`;
+          const varName = `syncServer${String(syncCount++)}`;
           syncImports.push(`import * as ${varName} from '${importPath}';`);
           const inputType = getSyncClientDataType(normalized);
           syncMap += `  "${routeKey}_server": (() => {\n    const mod = ${varName} as Record<string, unknown>;\n    return {\n      auth: (("auth" in mod ? mod.auth : {}) as Record<string, unknown>),\n      main: mod.main as (...args: unknown[]) => unknown,\n      inputType: ${JSON.stringify(inputType)},\n      inputTypeFilePath: ${JSON.stringify(workspaceRelativePath)},\n      validation: mod.validation as 'strict' | 'relaxed' | { input: 'skip' | 'strict' } | undefined,\n      errorFormatter: mod.errorFormatter as ((...args: unknown[]) => unknown) | undefined,\n    };\n  })(),\n`;
         }
       }
-    });
+    }
 
     // Process Functions (Phase 1: all functions are included regardless of service)
     const { imports: functionImports, source: functionsMap } = renderFunctionsMap({
@@ -222,16 +223,16 @@ const run = async () => {
       importPrefix: '../../',
     });
 
-    apiMap += "};\n";
-    syncMap += "};\n";
+    apiMap += '};\n';
+    syncMap += '};\n';
 
     const importStatements = [
       ...apiImports,
-      "",
+      '',
       ...syncImports,
-      "",
+      '',
       ...functionImports,
-    ].join("\n");
+    ].join('\n');
 
     const output = `${importStatements}\n\n${apiMap}\n${syncMap}\n${functionsMap}`;
 
@@ -243,14 +244,16 @@ const run = async () => {
   }
 };
 
-run()
-  .then(() => {
-    // Explicit exit: loading `@luckystack/{core,devkit}` transitively connects to
-    // Redis on import. Without an explicit exit the dangling ioredis handle keeps
-    // the event loop alive and the script hangs.
-    process.exit(0);
-  })
-  .catch((err) => {
-    console.error(err);
-    process.exit(1);
-  });
+export const runGenerateServerRequests = async (args: readonly string[] = []): Promise<number> => {
+  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
+    console.log(USAGE);
+    return 0;
+  }
+
+  const [error] = await tryCatch(() => generateServerRequests(args));
+  if (error) {
+    console.error(error);
+    return 1;
+  }
+  return 0;
+};

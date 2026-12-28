@@ -1,16 +1,11 @@
-//? `npm run generateArtifacts` runs the type map and the server request map in
-//? one process, the second step on the first one's TypeScript Program. The
-//? result must equal running both scripts on their own. The real template
-//? scripts run here, in a temporary project, so nothing touches the generated
-//? files other tasks of `verify` read at the same time.
+//? `luckystack-devkit generate-artifacts` runs the type map and the server
+//? request map in one process, the second step on the first one's TypeScript
+//? Program. The result must equal running both commands on their own.
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-
-const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
-const TEMPLATE = path.join(REPO_ROOT, 'packages', 'create-luckystack-app', 'template');
 
 let workspace = '';
 vi.mock('@luckystack/core', async (importOriginal) => {
@@ -82,18 +77,19 @@ const readOutputs = (): Record<string, string> => Object.fromEntries([
   ...fs.readdirSync(path.join(workspace, 'server/prod')).map((file) => `server/prod/${file}`),
 ].map((file) => [file, fs.readFileSync(path.join(workspace, file), 'utf8')]));
 
-/** Runs a template script to its `process.exit`, as `tsx scripts/<name>.ts` would. */
-const runScript = async (name: string): Promise<number> => {
+const runCommand = async (kind: 'generateArtifacts' | 'generateTypeMaps' | 'generateServerRequests'): Promise<number> => {
   vi.resetModules();
   compiler.programBuilds = 0;
-  const exited = new Promise<number>((resolve) => {
-    vi.spyOn(process, 'exit').mockImplementation((code) => {
-      resolve(Number(code ?? 0));
-      return undefined as never;
-    });
-  });
-  await import(/* @vite-ignore */ path.join(TEMPLATE, 'scripts', `${name}.ts`));
-  return exited;
+  if (kind === 'generateTypeMaps') {
+    const { runGenerateTypeMaps } = await import('./generateTypeMaps');
+    return runGenerateTypeMaps([]);
+  }
+  if (kind === 'generateServerRequests') {
+    const { runGenerateServerRequests } = await import('./generateServerRequests');
+    return runGenerateServerRequests([]);
+  }
+  const { runGenerateArtifacts } = await import('./generateArtifacts');
+  return runGenerateArtifacts([]);
 };
 
 beforeAll(() => {
@@ -104,7 +100,6 @@ beforeAll(() => {
   }
   for (const dir of ['src/_sockets', 'server/prod']) fs.mkdirSync(path.join(workspace, dir), { recursive: true });
   vi.spyOn(process, 'cwd').mockReturnValue(workspace);
-  vi.spyOn(process, 'argv', 'get').mockReturnValue(['node', 'script']);
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
 });
 
@@ -113,29 +108,22 @@ afterAll(() => {
   fs.rmSync(workspace, { recursive: true });
 });
 
-describe('generateArtifacts', () => {
-  it('writes what the two scripts write on their own, with one Program', async () => {
-    expect(await runScript('generateTypeMaps')).toBe(0);
-    expect(await runScript('generateServerRequests')).toBe(0);
+describe('generate-artifacts', () => {
+  it('writes what the two commands write on their own, with one Program', async () => {
+    expect(await runCommand('generateTypeMaps')).toBe(0);
+    expect(await runCommand('generateServerRequests')).toBe(0);
     const separate = readOutputs();
     expect(Object.keys(separate).some((file) => file.startsWith('server/prod/'))).toBe(true);
     expect(separate['src/_sockets/apiTypes.generated.ts']).toContain('length: number');
     for (const file of Object.keys(separate)) fs.rmSync(path.join(workspace, file));
 
     //? From a clean checkout: the bootstrap of the type map costs one build.
-    expect(await runScript('generateArtifacts')).toBe(0);
+    expect(await runCommand('generateArtifacts')).toBe(0);
     expect(compiler.programBuilds).toBe(2);
     expect(readOutputs()).toEqual(separate);
 
-    expect(await runScript('generateArtifacts')).toBe(0);
+    expect(await runCommand('generateArtifacts')).toBe(0);
     expect(compiler.programBuilds).toBe(1);
     expect(readOutputs()).toEqual(separate);
   }, 60_000);
-
-  for (const script of ['generateArtifacts', 'generateTypeMaps']) {
-    it(`scripts/${script}.ts is the same in the framework repo and the template`, () => {
-      const read = (root: string): string => fs.readFileSync(path.join(root, 'scripts', `${script}.ts`), 'utf8');
-      expect(read(TEMPLATE)).toBe(read(REPO_ROOT));
-    });
-  }
 });

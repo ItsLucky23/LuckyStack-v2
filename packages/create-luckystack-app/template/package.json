@@ -19,10 +19,10 @@
     "server:once": "tsx --tsconfig tsconfig.server.json server/server.ts",
     "build": "npm run generateArtifacts && vite build && node scripts/bundleServer.mjs",
     "prod": "node dist/server.js",
-    "lint": "node scripts/withThreads.mjs --mb-per-thread 2048 --max-threads 3 eslint \"src/**/*.{ts,tsx}\" \"server/**/*.ts\" --cache --cache-location .eslintcache --ignore-pattern \"**/*.generated.*\" --ignore-pattern \"server/prod/**\" --concurrency {threads}",
+    "lint": "luckystack-devkit with-threads --mb-per-thread 2048 --max-threads 3 eslint \"src/**/*.{ts,tsx}\" \"server/**/*.ts\" --cache --cache-location .eslintcache --ignore-pattern \"**/*.generated.*\" --ignore-pattern \"server/prod/**\" --concurrency {threads}",
     "typecheck": "npm run generateArtifacts && node node_modules/@typescript/native/bin/tsc --noEmit",
-    "verify": "npm run generateArtifacts && node scripts/runParallel.mjs \"4:npm run lint\" \"2:node node_modules/@typescript/native/bin/tsc --noEmit\" \"vite build && node scripts/bundleServer.mjs\"",
-    "generateArtifacts": "node scripts/withThreads.mjs tsx --tsconfig tsconfig.server.json scripts/generateArtifacts.ts",
+    "verify": "npm run generateArtifacts && luckystack-devkit run-parallel \"4:npm run lint\" \"2:node node_modules/@typescript/native/bin/tsc --noEmit\" \"vite build && node scripts/bundleServer.mjs\"",
+    "generateArtifacts": "luckystack-devkit generate-artifacts",
     "test": "npm run generateArtifacts && tsx --tsconfig tsconfig.server.json scripts/testAll.ts",
     "scaffold:test": "luckystack-devkit scaffold-test",
     "scaffold:page": "luckystack-devkit scaffold-page",
@@ -30,9 +30,9 @@
     "docker:up": "docker compose up --build -d",
     "docker:down": "docker compose down",
     "docker:check": "luckystack docker check",
-    "prisma:generate": "tsx --tsconfig tsconfig.server.json scripts/prismaWithSecrets.ts generate",
-    "prisma:db:push": "tsx --tsconfig tsconfig.server.json scripts/prismaWithSecrets.ts db push",
-    "prisma:migrate:dev": "tsx --tsconfig tsconfig.server.json scripts/prismaWithSecrets.ts migrate dev"
+    "prisma:generate": "luckystack-devkit prisma generate",
+    "prisma:db:push": "luckystack-devkit prisma db push",
+    "prisma:migrate:dev": "luckystack-devkit prisma migrate dev"
   },
   "dependencies": {
     "@luckystack/api": "^{{LUCKYSTACK_VERSION}}",
