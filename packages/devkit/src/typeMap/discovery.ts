@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT_DIR } from '@luckystack/core';
+import { ROOT_DIR, isTestDirectory } from '@luckystack/core';
 import {
   getRoutingRules,
   isApiFileName,
@@ -43,7 +43,7 @@ const walkFiles = (
       if (ignore(relativePath)) continue;
 
       if (entry.isDirectory() || entry.isSymbolicLink()) {
-        if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+        if (entry.name.startsWith('.') || entry.name === 'node_modules' || isTestDirectory(entry.name)) continue;
         // Only recurse if this is actually a directory (resolves symlinks).
         try {
           if (fs.statSync(fullPath).isDirectory()) {

@@ -132,10 +132,30 @@ describe('Change.apply — auth → none deletes the UI + drops the dep', () => 
     expect(fs.existsSync(path.join(dir, 'src', 'login'))).toBe(false);
   });
 
-  it('drops the /login guard from the new-page generators and names an edited one instead', () => {
-    //? Review 1 finding 7: same generators as the --auth=none scaffold (098).
+  it('drops the /login guard from the dashboard page template and names an edited one instead', () => {
+    //? Review 1 finding 7: same template as the --auth=none scaffold (098);
+    //? also still handles a pre-0.21 `scripts/scaffoldPage.mjs` when present.
     const template = path.resolve(import.meta.dirname, '..', '..', 'create-luckystack-app', 'template');
-    place('scripts/scaffoldPage.mjs', fs.readFileSync(path.join(template, 'scripts', 'scaffoldPage.mjs'), 'utf8'));
+    const legacyScaffoldPage = [
+      '//? Includes a login-required middleware as a sane default — adjust the role',
+      '//? check or remove the middleware if this page is public.',
+      '',
+      "import type { PageMiddleware } from '@luckystack/core/client';",
+      "//@ts-ignore Relative import: '{{REL_PATH}}' is replaced at scaffold time.",
+      "import type { SessionLayout } from '{{REL_PATH}}config';",
+      '',
+      "export const template = 'home';",
+      '',
+      '//? Default: require login. Customize for role checks',
+      "//? (e.g. \\`if (!session.admin) return undefined;\\` to bounce non-admins back).",
+      'export const middleware: PageMiddleware<SessionLayout> = ({ session }) => {',
+      "  if (!session) return { success: false, redirect: '/login' };",
+      '  return { success: true };',
+      '};',
+      '',
+      '',
+    ].join('\n');
+    place('scripts/scaffoldPage.mjs', legacyScaffoldPage);
     const editedTemplate = fs
       .readFileSync(path.join(template, '_dot_luckystack', 'templates', 'page_dashboard.template.tsx'), 'utf8')
       .replace('//? Default: require login.', '//? Team default: require login.');

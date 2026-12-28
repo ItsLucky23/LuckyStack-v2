@@ -4,7 +4,8 @@
 
 | Branch | Ticket(s) | Last updated | Status | Entries |
 |---|---|---|---|---|
-| feat/dev-runtime-flag | (none) | 2026-12-28 23:00 | active — `luckystack-dev --runtime=<node\|bun>` sets the dev server's runtime (issue #24, ADR 0095) | 1 |
+| feat/scaffold-tools-in-devkit | (none) | 2026-12-28 23:55 | active — release v0.21.0. `luckystack-devkit scaffold-page/scaffold-test`, routegenerator-fixes, update laat CI/Docker met rust (ADR 0096) | 1 |
+| feat/dev-runtime-flag | (none) | 2026-12-28 23:00 | merged 2026-12-28 — PR #25. `luckystack-dev --runtime=<node\|bun>` sets the dev server's runtime (issue #24, ADR 0095) | 1 |
 | chore/npm-trusted-publishing | (none) | 2026-12-23 08:45 | merged 2026-12-23 — PR #23, release v0.20.1. `publish.yml` publiceert via npm trusted publishing, zonder `NPM_TOKEN` (ADR 0094) | 1 |
 | fix/run-parallel-log | (none) | 2026-12-22 21:50 | merged 2026-12-22 — PR #22. `runParallel.mjs` en `buildPackages.mjs` schrijven hun hele log weg voordat ze stoppen; CI kapte de naam van een mislukte test af | 1 |
 | perf/devkit-one-program | (none) | 2026-12-22 17:45 | merged 2026-12-22 — PR #21, release v0.20.0. Devkit: one TypeScript Program per save round and per `generateArtifacts` run, type generation skipped when nothing that feeds it changed (ADR 0093) | 1 |

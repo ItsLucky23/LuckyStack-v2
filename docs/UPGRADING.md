@@ -23,6 +23,15 @@ Do not silently enable new features. Explain relevant security additions and bre
 6. Adopt only the optional features the user selected. Use the CLI for new packages; separately review configuration, schema and secret prerequisites for features within an already-installed package. Never infer migration permission from an upgrade request.
 7. Regenerate artifacts and run the project's lint, build and unit-test gates. Verify changed flows, including failure/denial behaviour, in an authorized test environment.
 
+## Scripts that moved into packages
+
+Framework helper scripts are moving from copied files under `scripts/` into installed packages so upgrades do not create script-merge work. `luckystack update` never edits `package.json`; it reports changed script entries in the update report and flags retired script files with `.removed` markers. Update the `package.json` commands first, then remove the retired script files and their markers.
+
+| `package.json` script | Old command | New command |
+| --- | --- | --- |
+| `scaffold:page` | `node scripts/scaffoldPage.mjs` | `luckystack-devkit scaffold-page` |
+| `scaffold:test` | `node scripts/scaffoldRouteTest.mjs` | `luckystack-devkit scaffold-test` |
+
 ## Preserve ownership
 
 - Keep real secrets and database schemas out of automated replacement decisions.

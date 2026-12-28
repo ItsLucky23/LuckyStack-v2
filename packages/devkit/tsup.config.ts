@@ -6,7 +6,7 @@ import { defineConfig } from 'tsup';
 //? (project scripts, future plugins) get types. They come from
 //? `tsc -b tsconfig.packages.json`; clean keeps them.
 export default defineConfig({
-  entry: ['src/index.ts', 'src/cli/validateDeploy.ts', 'src/supervisor.ts'],
+  entry: ['src/index.ts', 'src/cli/validateDeploy.ts', 'src/cli/devkit.ts', 'src/supervisor.ts'],
   format: ['esm'],
   dts: false,
   sourcemap: true,

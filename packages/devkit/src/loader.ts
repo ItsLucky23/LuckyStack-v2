@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from 'node:url';
-import { tryCatch, getSrcDir, ROOT_DIR, isTestFile } from '@luckystack/core';
+import { tryCatch, getSrcDir, ROOT_DIR, isTestDirectory, isTestFile } from '@luckystack/core';
 import { collectFunctionModules, functionModuleFileName } from './functionRegistry';
 import { getInputTypeFromFile, getSyncClientDataType } from './typeMap/extractors';
 import { invalidateProgramCache } from './typeMap/tsApi';
@@ -306,6 +306,7 @@ export const removeApiFromFile = (
 };
 
 const scanApiFolder = async (file: string, basePath = "") => {
+  if (file.startsWith('.') || file === 'node_modules' || isTestDirectory(file)) return;
   const fullPath = path.join(getSrcDir(), basePath, file);
   if (isIgnoredPath(fullPath)) return;
   if (!fs.statSync(fullPath).isDirectory()) return;
@@ -461,6 +462,7 @@ export const removeSyncFromFile = (
 };
 
 const scanSyncFolder = async (file: string, basePath = "") => {
+  if (file.startsWith('.') || file === 'node_modules' || isTestDirectory(file)) return;
   const fullPath = path.join(getSrcDir(), basePath, file);
   if (isIgnoredPath(fullPath)) return;
   if (!fs.statSync(fullPath).isDirectory()) return;

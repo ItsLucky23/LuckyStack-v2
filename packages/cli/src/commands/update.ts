@@ -40,6 +40,15 @@ import { spawnSync } from 'node:child_process';
 import { ok, type ConsumerProject, type Result } from '../lib/project';
 import { writeDumpLog } from '../lib/scan';
 import { frameworkDiff, mergeThreeWay } from '../lib/threeWayMerge';
+import {
+  diffPackageJsonWithBase,
+  diffPackageJsonWithoutBase,
+  formatPackageJsonConsoleSummary,
+  formatPackageJsonReportLines,
+  readPackageJsonFile,
+  type PackageJsonChange,
+  type PackageJsonShape,
+} from '../lib/packageJsonDiff';
 import { AUTH_MODES, EMAIL_PROVIDERS, MONITORING_PROVIDERS, OAUTH_PROVIDERS } from '../featureOptions';
 import { REGISTRY } from '../registry';
 
@@ -52,16 +61,27 @@ import { REGISTRY } from '../registry';
 //? distinct extension makes the two cases impossible to confuse by name alone.
 export const REMOVED_MARKER_SUFFIX = '.removed';
 
-export const removedMarkerBody = (relativePath: string, frameworkVersion: string): string =>
-  [
+export const removedMarkerBody = (relativePath: string, frameworkVersion: string): string => {
+  const isScript = relativePath.startsWith('scripts/');
+  const firstStep = isScript
+    ? [
+        `  1. First change the package.json commands that use \`${relativePath}\` (see the`,
+        '     update report), then delete it. Also check whether anything else in this',
+        `     project still imports, runs, or references \`${relativePath}\` (the`,
+        '     pre-commit hook, CI, another module).',
+      ]
+    : [
+        `  1. Check whether anything in this project still imports, runs, or references`,
+        `     \`${relativePath}\` (an npm script, the pre-commit hook, another module).`,
+      ];
+  return [
     `LuckyStack ${frameworkVersion} no longer ships \`${relativePath}\`.`,
     '',
     'THIS IS A REMOVAL MARKER, NOT FILE CONTENT. Never merge it into the file it',
     'sits next to — unlike a `.new` sidecar it carries no replacement content.',
     '',
     'What to do:',
-    `  1. Check whether anything in this project still imports, runs, or references`,
-    `     \`${relativePath}\` (an npm script, the pre-commit hook, another module).`,
+    ...firstStep,
     '  2. Take the finding to the developer with a recommendation — remove it, or',
     '     keep it because <reference> still needs it. Deleting a file is NEVER an',
     '     autonomous action (AGENTS.md): propose, then wait for a yes.',
@@ -74,6 +94,7 @@ export const removedMarkerBody = (relativePath: string, frameworkVersion: string
     'until the file is gone.',
     '',
   ].join('\n');
+};
 
 //? Mirrors create-luckystack-app's scaffoldManifest.ts shape (schemaVersion 1).
 export interface ScaffoldManifestFileEntry {
@@ -111,7 +132,8 @@ const SAFE_FILES = new Set([
 ]);
 
 export const isSafeSurfacePath = (relativePath: string): boolean =>
-  SAFE_FILES.has(relativePath) || SAFE_PREFIXES.some((prefix) => relativePath.startsWith(prefix));
+  !isNeverUpdatedPath(relativePath)
+  && (SAFE_FILES.has(relativePath) || SAFE_PREFIXES.some((prefix) => relativePath.startsWith(prefix)));
 
 //? ADR 0025: `--app` scope also updates framework-AUTHORED files under the
 //? app tree (src/ UI + routes, functions/, server/, luckystack/, config.ts,
@@ -123,15 +145,35 @@ export const isSafeSurfacePath = (relativePath: string): boolean =>
 //?      sidecar + an AI-merge instruction (same as bucket B).
 //? A short deny-list still guards the few files that are too critical / too
 //? personal to touch even as a sidecar: the DB schema, real env/secrets, the
-//? dependency manifest, and the scaffold manifest itself.
+//? dependency manifest, app-owned CI/Docker/test-runner files, and the
+//? scaffold manifest itself.
 export type UpdateScope = 'framework' | 'app';
 
 const ROOT_INSTRUCTIONS = ['AGENTS.md', 'CLAUDE.md'] as const;
 const INSTRUCTION_MIGRATION_NOTE =
   'The framework contract now lives in docs/luckystack/AGENTS.md. Root AGENTS.md and CLAUDE.md are app-owned and luckystack update never touches them. Consider replacing any framework sections in your root AGENTS.md with a pointer to docs/luckystack/AGENTS.md.';
 
+//? Delivered once by the scaffolder and owned by the app afterwards (same
+//? mechanism as root AGENTS.md, ADR 0092): never added, overwritten, merged,
+//? sidecarred, or `.removed`-flagged in either update scope.
+const APP_OWNED_AFTER_DELIVERY_EXACT = [
+  '.gitlab-ci.yml',
+  'Dockerfile',
+  'compose.yaml',
+  'compose.yml',
+  '.dockerignore',
+  '.env.docker_template',
+  'scripts/testAll.ts',
+] as const;
+const APP_OWNED_AFTER_DELIVERY_PREFIXES = ['.github/', 'docker/'] as const;
+
+const isAppOwnedAfterDelivery = (relativePath: string): boolean =>
+  (APP_OWNED_AFTER_DELIVERY_EXACT as readonly string[]).includes(relativePath)
+  || APP_OWNED_AFTER_DELIVERY_PREFIXES.some((prefix) => relativePath.startsWith(prefix));
+
 const NEVER_UPDATED_EXACT = new Set<string>([
   ...ROOT_INSTRUCTIONS,
+  ...APP_OWNED_AFTER_DELIVERY_EXACT,
   'package.json',
   'package-lock.json',
   '.env',
@@ -139,7 +181,7 @@ const NEVER_UPDATED_EXACT = new Set<string>([
   '.secret-manager-token',
   MANIFEST_RELATIVE_PATH,
 ]);
-const NEVER_UPDATED_PREFIXES = ['prisma/', 'node_modules/', '.git/'] as const;
+const NEVER_UPDATED_PREFIXES = ['prisma/', 'node_modules/', '.git/', ...APP_OWNED_AFTER_DELIVERY_PREFIXES] as const;
 
 const isNeverUpdatedPath = (relativePath: string): boolean =>
   NEVER_UPDATED_EXACT.has(relativePath) || NEVER_UPDATED_PREFIXES.some((prefix) => relativePath.startsWith(prefix));
@@ -461,7 +503,12 @@ export const applyUpdate = (
   freshManifest: ScaffoldManifest,
   scope: UpdateScope = 'framework',
   base: BaseRender = null,
-): { reportPath: string; counts: Record<UpdateOutcome, number>; instructionsMigrated: boolean } => {
+): {
+  reportPath: string;
+  counts: Record<UpdateOutcome, number>;
+  instructionsMigrated: boolean;
+  packageJsonChanges: PackageJsonChange[];
+} => {
   const counts: Record<UpdateOutcome, number> = {
     add: 0, overwrite: 0, merged: 0, conflict: 0, sidecar: 0, kept: 0, unchanged: 0, ignored: 0, needsPackage: 0,
   };
@@ -560,6 +607,9 @@ export const applyUpdate = (
     for (const file of ROOT_INSTRUCTIONS) {
       if (byPath.delete(file)) instructionsMigrated = true;
     }
+    for (const entryPath of byPath.keys()) {
+      if (isAppOwnedAfterDelivery(entryPath)) byPath.delete(entryPath);
+    }
     const nextManifest: ScaffoldManifest = {
       ...consumerManifest,
       luckystackVersion: freshManifest.luckystackVersion,
@@ -581,6 +631,24 @@ export const applyUpdate = (
   //? The manifest keeps the entry for a file we did not write, so an ignored
   //? removal is re-reported on every later update until the file is gone.
   const freshPaths = new Set(freshManifest.files.map((entry) => entry.path));
+  const consumerManifestPaths = new Set((consumerManifest?.files ?? []).map((entry) => entry.path));
+  const freshPkg = readPackageJsonFile(freshRoot);
+  const basePkg = base?.root ? readPackageJsonFile(base.root) : null;
+  const appPkg: PackageJsonShape = readPackageJsonFile(project.root) ?? project.pkg;
+  const usedBasePackageJson = basePkg !== null && freshPkg !== null;
+  let packageJsonChanges: PackageJsonChange[] = [];
+  if (freshPkg !== null) {
+    packageJsonChanges = basePkg === null
+      ? diffPackageJsonWithoutBase({
+          appPkg,
+          freshPkg,
+          freshRoot,
+          freshPaths,
+          consumerManifestPaths,
+        })
+      : diffPackageJsonWithBase({ appPkg, basePkg, freshPkg });
+  }
+
   //? An opted-out path is excluded here too: the project has already said it
   //? does not want the framework's opinion on this file, so telling it the
   //? framework stopped shipping one is noise, not news.
@@ -663,6 +731,9 @@ export const applyUpdate = (
   if (instructionsMigrated) {
     lines.push(INSTRUCTION_MIGRATION_NOTE, '');
   }
+  if (packageJsonChanges.length > 0) {
+    lines.push(...formatPackageJsonReportLines(packageJsonChanges, usedBasePackageJson));
+  }
   if (noLongerShipped.length > 0) {
     lines.push(
       `No longer shipped by this framework version (left in place, each flagged with a \`${REMOVED_MARKER_SUFFIX}\` marker):`,
@@ -732,7 +803,7 @@ export const applyUpdate = (
   }
   lines.push('Review everything with `git diff` (or your editor) before committing.');
   const reportPath = writeDumpLog(project.root, 'UPDATE', `${lines.join('\n')}\n`);
-  return { reportPath, counts, instructionsMigrated };
+  return { reportPath, counts, instructionsMigrated, packageJsonChanges };
 };
 
 //? Resolve a command to an absolute path via PATH only (never the CWD) —
@@ -974,7 +1045,7 @@ export const runUpdate = (project: ConsumerProject, options: UpdateOptions): Res
     undefined,
     baseRender?.manifest ?? null,
   );
-  const { reportPath, counts, instructionsMigrated } = applyUpdate(
+  const { reportPath, counts, instructionsMigrated, packageJsonChanges } = applyUpdate(
     project,
     plan,
     consumerManifest,
@@ -992,6 +1063,9 @@ export const runUpdate = (project: ConsumerProject, options: UpdateOptions): Res
       `${String(counts.sidecar)} \`.new\` sidecars, ${String(counts.kept)} edited but unchanged upstream, ${String(counts.unchanged)} already current.`,
   );
   console.log(`Report: ${reportPath}`);
+  for (const line of formatPackageJsonConsoleSummary(packageJsonChanges)) {
+    console.log(line);
+  }
   if (counts.merged + counts.conflict > 0) {
     console.log('Review the merged files with git diff and run the typecheck; carry the conflicts over from the patch named in the report.');
   }

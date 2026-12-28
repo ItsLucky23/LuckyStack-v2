@@ -1,9 +1,9 @@
 //? Without auth there is no /login route and the session is always null, so a
 //? new page generated with the default login guard could never be opened. The
 //? scaffolder strips that guard for `--auth=none` (finding 098); `manage` →
-//? Auth: none must leave the same generators behind, and `add login` puts the
+//? Auth: none must leave the same template behind, and `add login` puts the
 //? guard back. These edits mirror
-//? create-luckystack-app's `guardlessDashboardEdits`; guardlessGenerators.test.ts
+//? create-luckystack-app's `GUARDLESS_DASHBOARD_EDITS`; guardlessGenerators.test.ts
 //? applies both to the template and requires identical output.
 
 import fs from 'node:fs';
@@ -63,6 +63,9 @@ export const GUARDLESS_GENERATORS: readonly { rel: string; edits: readonly FileE
     '//@ts-ignore We replace {{REL_PATH}} with the relative path to the project root at scaffold time.',
     '`',
   ),
+  //? Kept for apps scaffolded before 0.21 that still have `scripts/scaffoldPage.mjs`
+  //? on disk (new apps use `luckystack-devkit scaffold-page` and `.luckystack/templates/`;
+  //? missing files are skipped automatically).
   generator('scripts/scaffoldPage.mjs', "//@ts-ignore Relative import: '{{REL_PATH}}' is replaced at scaffold time.", '\\`'),
 ];
 

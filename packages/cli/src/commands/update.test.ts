@@ -76,6 +76,7 @@ describe('isSafeSurfacePath', () => {
   it('accepts the framework-owned bucket and rejects user code', () => {
     expect(isSafeSurfacePath('AGENTS.md')).toBe(false);
     expect(isSafeSurfacePath('CLAUDE.md')).toBe(false);
+    expect(isSafeSurfacePath('scripts/testAll.ts')).toBe(false);
     expect(isSafeSurfacePath('docs/luckystack/AGENTS.md')).toBe(true);
     expect(isSafeSurfacePath('docs/luckystack/ARCHITECTURE_API.md')).toBe(true);
     expect(isSafeSurfacePath('skills/custom/foo.md')).toBe(true);
@@ -121,6 +122,26 @@ describe('isUpdatablePath (ADR 0025 --app scope)', () => {
     expect(isUpdatablePath('.env.local', 'app')).toBe(false);
     expect(isUpdatablePath('.luckystack/scaffold.json', 'app')).toBe(false);
   });
+
+  it.each(['framework', 'app'] as const)(
+    'treats CI, Docker, and scripts/testAll.ts as app-owned after delivery in %s scope',
+    (scope) => {
+      for (const appOwned of [
+        '.github/workflows/ci.yml',
+        '.gitlab-ci.yml',
+        'Dockerfile',
+        'docker/start.sh',
+        'docker/nginx.conf',
+        'compose.yaml',
+        'compose.yml',
+        '.dockerignore',
+        '.env.docker_template',
+        'scripts/testAll.ts',
+      ]) {
+        expect(isUpdatablePath(appOwned, scope), appOwned).toBe(false);
+      }
+    },
+  );
 });
 
 describe('choicesToFlags', () => {
@@ -375,7 +396,10 @@ describe('applyUpdate + runUpdate (injected fresh render)', () => {
     expect(marker).toContain('0.8.6');
     expect(marker).toContain('scripts/generateRunbooks.mjs');
     expect(marker).toContain('THIS IS A REMOVAL MARKER, NOT FILE CONTENT');
-    expect(fs.existsSync(path.join(consumerDir, 'docs/luckystack/AI_RUNBOOKS.md.removed'))).toBe(true);
+    expect(marker).toContain('First change the package.json commands that use `scripts/generateRunbooks.mjs`');
+    expect(marker).toContain('then delete it');
+    const docMarker = fs.readFileSync(path.join(consumerDir, 'docs/luckystack/AI_RUNBOOKS.md.removed'), 'utf8');
+    expect(docMarker).not.toContain('First change the package.json commands');
 
     //? The marker must never read as an order to delete — removing a file is
     //? user-gated (AGENTS.md), so it has to route through the developer.
@@ -575,45 +599,45 @@ describe('.luckystackignore opt-out', () => {
   });
 
   it('plans an ignored file as `ignored` instead of `add`, and writes nothing for it', () => {
-    write(consumerDir, IGNORE_FILE_NAME, 'compose.yaml\n');
+    write(consumerDir, IGNORE_FILE_NAME, 'src/dashboard/page.tsx\n');
     write(consumerDir, 'docs/luckystack/CONTRACT.md', 'old contract\n');
     const consumerManifest = manifestFor(consumerDir, { 'docs/luckystack/CONTRACT.md': 'old contract\n' });
 
     write(freshDir, 'docs/luckystack/CONTRACT.md', 'new contract\n');
-    write(freshDir, 'compose.yaml', 'services: {}\n');
+    write(freshDir, 'src/dashboard/page.tsx', 'export default function Dashboard() { return null; }\n');
     const freshManifest = manifestFor(freshDir, {
       'docs/luckystack/CONTRACT.md': 'new contract\n',
-      'compose.yaml': 'services: {}\n',
+      'src/dashboard/page.tsx': 'export default function Dashboard() { return null; }\n',
     }, { luckystackVersion: '0.9.0' });
 
     const plan = planUpdate(consumerDir, consumerManifest, freshManifest, 'app');
     expect(Object.fromEntries(plan.entries.map((e) => [e.path, e.action]))).toEqual({
       'docs/luckystack/CONTRACT.md': 'overwrite',
-      'compose.yaml': 'ignored',
+      'src/dashboard/page.tsx': 'ignored',
     });
 
     const { counts, reportPath } = applyUpdate(project(), plan, consumerManifest, freshDir, freshManifest, 'app');
     expect(counts.ignored).toBe(1);
     //? The whole point: not the file, and not a sidecar either.
-    expect(fs.existsSync(path.join(consumerDir, 'compose.yaml'))).toBe(false);
-    expect(fs.existsSync(path.join(consumerDir, 'compose.yaml.new'))).toBe(false);
+    expect(fs.existsSync(path.join(consumerDir, 'src/dashboard/page.tsx'))).toBe(false);
+    expect(fs.existsSync(path.join(consumerDir, 'src/dashboard/page.tsx.new'))).toBe(false);
     //? But it must be visible in the report — a silent skip is indistinguishable
     //? from the framework having dropped the file.
     //? `writeDumpLog` returns the path relative to the project root.
-    expect(fs.readFileSync(path.join(consumerDir, reportPath), 'utf8')).toContain('compose.yaml');
+    expect(fs.readFileSync(path.join(consumerDir, reportPath), 'utf8')).toContain('src/dashboard/page.tsx');
   });
 
   it('keeps an ignored path out of the manifest baseline so it never re-plans as unchanged', () => {
-    write(consumerDir, IGNORE_FILE_NAME, 'compose.yaml\n');
+    write(consumerDir, IGNORE_FILE_NAME, 'src/dashboard/page.tsx\n');
     const consumerManifest = manifestFor(consumerDir, {});
-    write(freshDir, 'compose.yaml', 'services: {}\n');
-    const freshManifest = manifestFor(freshDir, { 'compose.yaml': 'services: {}\n' });
+    write(freshDir, 'src/dashboard/page.tsx', 'export default function Dashboard() { return null; }\n');
+    const freshManifest = manifestFor(freshDir, { 'src/dashboard/page.tsx': 'export default function Dashboard() { return null; }\n' });
 
     const plan = planUpdate(consumerDir, consumerManifest, freshManifest, 'app');
     applyUpdate(project(), plan, consumerManifest, freshDir, freshManifest, 'app');
 
     const written = readScaffoldManifest(consumerDir);
-    expect(written?.files.some((entry) => entry.path === 'compose.yaml')).toBe(false);
+    expect(written?.files.some((entry) => entry.path === 'src/dashboard/page.tsx')).toBe(false);
   });
 });
 
@@ -788,5 +812,225 @@ describe('version-jump merge for edited files', () => {
     setup('template v1\n', 'template v1\n', 'template v2\n');
     update();
     expect(local()).toBe('template v2\n');
+  });
+});
+
+describe.each(['framework', 'app'] as const)('app-owned CI/Docker/testAll files (%s scope)', (scope) => {
+  it('never adds, overwrites, merges, sidecars, or creates .removed markers for them', () => {
+    const appOwnedPaths = [
+      '.github/workflows/ci.yml',
+      '.gitlab-ci.yml',
+      'Dockerfile',
+      'docker/start.sh',
+      'compose.yaml',
+      'compose.yml',
+      '.dockerignore',
+      '.env.docker_template',
+      'scripts/testAll.ts',
+    ];
+    //? Consumer keeps custom Dockerfile + scripts/testAll.ts + compose.yml (and
+    //? deleted compose.yaml / .gitlab-ci.yml). Legacy manifest tracked all of them.
+    write(consumerDir, 'Dockerfile', 'FROM custom:1\n');
+    write(consumerDir, 'scripts/testAll.ts', '// custom test runner\n');
+    write(consumerDir, 'compose.yml', 'services: { own: {} }\n');
+    manifestFor(
+      consumerDir,
+      Object.fromEntries(appOwnedPaths.map((file) => [file, 'old shipped\n'])),
+      { luckystackVersion: '0.20.0' },
+    );
+    //? Fresh render has updated versions of most, and dropped compose.yml.
+    for (const file of appOwnedPaths.filter((p) => p !== 'compose.yml')) {
+      write(freshDir, file, 'new shipped\n');
+    }
+    manifestFor(
+      freshDir,
+      Object.fromEntries(appOwnedPaths.filter((p) => p !== 'compose.yml').map((file) => [file, 'new shipped\n'])),
+      { luckystackVersion: '0.21.0' },
+    );
+
+    const res = runUpdate(project(), {
+      scope,
+      cliVersion: '0.21.0',
+      renderFreshScaffold: freshOnly('0.21.0'),
+    });
+    expect(res.ok).toBe(true);
+
+    //? Existing custom files untouched, deleted files NOT re-added, no .new / .removed markers
+    expect(fs.readFileSync(path.join(consumerDir, 'Dockerfile'), 'utf8')).toBe('FROM custom:1\n');
+    expect(fs.readFileSync(path.join(consumerDir, 'scripts/testAll.ts'), 'utf8')).toBe('// custom test runner\n');
+    expect(fs.readFileSync(path.join(consumerDir, 'compose.yml'), 'utf8')).toBe('services: { own: {} }\n');
+    expect(fs.existsSync(path.join(consumerDir, 'compose.yaml'))).toBe(false);
+    expect(fs.existsSync(path.join(consumerDir, '.gitlab-ci.yml'))).toBe(false);
+    for (const file of appOwnedPaths) {
+      expect(fs.existsSync(path.join(consumerDir, `${file}.new`)), `${file}.new`).toBe(false);
+      expect(fs.existsSync(path.join(consumerDir, `${file}.removed`)), `${file}.removed`).toBe(false);
+    }
+    //? Legacy entries pruned from the manifest
+    expect(readScaffoldManifest(consumerDir)?.files).toEqual([]);
+  });
+});
+
+describe('package.json change reporting', () => {
+  let baseDir: string;
+  beforeEach(() => {
+    baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ls-upd-pkg-base-'));
+  });
+  afterEach(() => {
+    fs.rmSync(baseDir, { recursive: true, force: true });
+  });
+
+  const latestReport = (): string => {
+    const dumpDir = path.join(consumerDir, 'dump');
+    const reports = fs.readdirSync(dumpDir)
+      .filter((f) => f.startsWith('UPDATE_') && f.endsWith('.log'))
+      .map((f) => path.join(dumpDir, f))
+      .toSorted((a, b) => fs.statSync(a).mtimeMs - fs.statSync(b).mtimeMs);
+    return fs.readFileSync(String(reports.at(-1)), 'utf8');
+  };
+
+  it('reports changed, new, and dropped entries using base + fresh renders and skips @luckystack/* caret bumps', () => {
+    const appPkg = {
+      name: 'app',
+      scripts: {
+        'scaffold:page': 'node scripts/scaffoldPage.mjs',
+        'scaffold:test': 'node scripts/scaffoldRouteTest.mjs --custom',
+        legacy: 'node scripts/legacy.mjs',
+      },
+      dependencies: {
+        '@luckystack/core': '^0.20.0',
+        zod: '^3.24.0',
+      },
+      devDependencies: {
+        '@luckystack/devkit': '^0.20.0',
+        prettier: '^3.0.0',
+      },
+    };
+    const basePkg = {
+      name: 'app',
+      scripts: {
+        'scaffold:page': 'node scripts/scaffoldPage.mjs',
+        'scaffold:test': 'node scripts/scaffoldRouteTest.mjs',
+        legacy: 'node scripts/legacy.mjs',
+      },
+      dependencies: {
+        '@luckystack/core': '^0.20.0',
+        zod: '^3.24.0',
+      },
+      devDependencies: {
+        '@luckystack/devkit': '^0.20.0',
+        prettier: '^3.0.0',
+      },
+    };
+    const freshPkg = {
+      name: 'app',
+      scripts: {
+        'scaffold:page': 'luckystack-devkit scaffold-page',
+        'scaffold:test': 'luckystack-devkit scaffold-test',
+        'check:new': 'luckystack-devkit check',
+      },
+      dependencies: {
+        '@luckystack/core': '^0.21.0',
+        '@luckystack/new-pkg': '^0.21.0',
+        zod: '^4.0.0',
+      },
+      devDependencies: {
+        '@luckystack/devkit': '^0.21.0',
+      },
+    };
+
+    write(consumerDir, 'package.json', JSON.stringify(appPkg, null, 2));
+    write(baseDir, 'package.json', JSON.stringify(basePkg, null, 2));
+    write(freshDir, 'package.json', JSON.stringify(freshPkg, null, 2));
+    manifestFor(consumerDir, {}, { luckystackVersion: '0.20.0' });
+    manifestFor(baseDir, {}, { luckystackVersion: '0.20.0' });
+    manifestFor(freshDir, {}, { luckystackVersion: '0.21.0' });
+
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(' '));
+    });
+
+    const result = runUpdate(project(), {
+      cliVersion: '0.21.0',
+      renderFreshScaffold: ({ cliVersion }) => {
+        if (cliVersion === '0.20.0') return { projectDir: baseDir, cleanup: () => undefined };
+        if (cliVersion === '0.21.0') return { projectDir: freshDir, cleanup: () => undefined };
+        return null;
+      },
+    });
+    expect(result.ok).toBe(true);
+
+    //? package.json itself is NEVER modified by update
+    expect(JSON.parse(fs.readFileSync(path.join(consumerDir, 'package.json'), 'utf8'))).toEqual(appPkg);
+
+    const report = latestReport();
+    //? Changed script matching old value -> replace it
+    expect(report).toContain('scaffold:page:');
+    expect(report).toContain('old: "node scripts/scaffoldPage.mjs"');
+    expect(report).toContain('new: "luckystack-devkit scaffold-page"');
+    expect(report).toContain('still has old value — replace it');
+    //? Changed script customized by app -> review it
+    expect(report).toContain('scaffold:test:');
+    expect(report).toContain('has your own value ("node scripts/scaffoldRouteTest.mjs --custom") — review it');
+    //? New & dropped keys across scripts, dependencies, devDependencies
+    expect(report).toContain('check:new (new):');
+    expect(report).toContain('legacy (dropped):');
+    expect(report).toContain('@luckystack/new-pkg (new):');
+    expect(report).toContain('zod:');
+    expect(report).toContain('prettier (dropped):');
+    //? `@luckystack/*` caret version bumps MUST NOT be reported
+    expect(report).not.toContain('@luckystack/core');
+    expect(report).not.toContain('@luckystack/devkit');
+
+    //? Console summary lists sections and keys
+    const consoleOut = logs.join('\n');
+    expect(consoleOut).toContain('package.json changes');
+    expect(consoleOut).toContain('scaffold:page');
+    expect(consoleOut).toContain('prettier');
+    expect(consoleOut).not.toContain('@luckystack/core');
+  });
+
+  it('without a base render, flags app scripts referencing removed framework scripts', () => {
+    const appPkg = {
+      name: 'app',
+      scripts: {
+        'scaffold:page': 'node scripts/scaffoldPage.mjs',
+        test: 'tsx --tsconfig tsconfig.server.json scripts/testAll.ts',
+        'my:seed': 'node scripts/mySeed.mjs',
+      },
+    };
+    const freshPkg = {
+      name: 'app',
+      scripts: {
+        'scaffold:page': 'luckystack-devkit scaffold-page',
+        test: 'tsx --tsconfig tsconfig.server.json scripts/testAll.ts',
+      },
+    };
+    write(consumerDir, 'package.json', JSON.stringify(appPkg, null, 2));
+    write(freshDir, 'package.json', JSON.stringify(freshPkg, null, 2));
+    //? `scripts/testAll.ts` exists on disk in freshDir (delivered once, omitted from manifest).
+    write(freshDir, 'scripts/testAll.ts', 'export {};\n');
+    manifestFor(consumerDir, { 'scripts/scaffoldPage.mjs': 'old\n' }, { luckystackVersion: '0.20.0' });
+    manifestFor(freshDir, {}, { luckystackVersion: '0.21.0' });
+
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(' '));
+    });
+
+    const result = runUpdate(project(), {
+      cliVersion: '0.21.0',
+      renderFreshScaffold: freshOnly('0.21.0'),
+    });
+    expect(result.ok).toBe(true);
+
+    const report = latestReport();
+    expect(report).toContain('scaffold:page:');
+    expect(report).toContain('scripts/scaffoldPage.mjs');
+    expect(report).toContain('luckystack-devkit scaffold-page');
+    //? App-owned `scripts/testAll.ts` (still delivered) and custom `scripts/mySeed.mjs` are NOT flagged
+    expect(report).not.toContain('scripts/testAll.ts');
+    expect(report).not.toContain('my:seed');
+    expect(logs.join('\n')).toContain('scaffold:page');
   });
 });

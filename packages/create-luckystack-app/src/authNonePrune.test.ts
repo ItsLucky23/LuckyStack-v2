@@ -41,15 +41,14 @@ describe('authMode none template prune', () => {
     pruneAuthNone(target);
 
     const pageTemplate = fs.readFileSync(path.join(target, '.luckystack/templates/page_dashboard.template.tsx'), 'utf8');
-    const scaffoldPage = fs.readFileSync(path.join(target, 'scripts/scaffoldPage.mjs'), 'utf8');
-    for (const generated of [pageTemplate, scaffoldPage]) {
-      //? Live (uncommented) guard lines only — the plain variant keeps a
-      //? commented-out example.
-      expect(generated).not.toMatch(/^\s*if \(!session\) return \{ success: false, redirect: '\/login' \};/m);
-      expect(generated).not.toMatch(/^export const middleware/m);
-      expect(generated).not.toMatch(/^import type \{ (PageMiddleware|SessionLayout) \}/m);
-    }
+    //? Live (uncommented) guard lines only — the plain variant keeps a
+    //? commented-out example.
+    expect(pageTemplate).not.toMatch(/^\s*if \(!session\) return \{ success: false, redirect: '\/login' \};/m);
+    expect(pageTemplate).not.toMatch(/^export const middleware/m);
+    expect(pageTemplate).not.toMatch(/^import type \{ (PageMiddleware|SessionLayout) \}/m);
+    expect(fs.existsSync(path.join(target, 'scripts/scaffoldPage.mjs'))).toBe(false);
     //? The plain variant's commented-out example guard is left alone.
-    expect(scaffoldPage).toContain('// export const middleware: PageMiddleware<SessionLayout>');
+    const plainTemplate = fs.readFileSync(path.join(target, '.luckystack/templates/page_plain.template.tsx'), 'utf8');
+    expect(plainTemplate).toContain('// export const middleware: PageMiddleware<SessionLayout>');
   });
 });
