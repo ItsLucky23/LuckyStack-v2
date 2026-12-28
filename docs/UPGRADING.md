@@ -25,7 +25,7 @@ Do not silently enable new features. Explain relevant security additions and bre
 
 ## Scripts that moved into packages
 
-`luckystack update` never edits `package.json`. After upgrading `@luckystack/mcp`, update your `ai:*` scripts to call the package bin directly, and remove the local script copies once `luckystack update` marks them with `.removed`:
+`luckystack update` never edits `package.json`. Install `@luckystack/mcp` in `devDependencies` first, then update your `ai:*` scripts to call the package bin directly and remove the local script copies once `luckystack update` marks them with `.removed`:
 
 | Script | Old command | New command |
 | --- | --- | --- |
@@ -46,6 +46,8 @@ No longer shipped to new apps (existing copies stay untouched until you remove t
 - `scripts/generateProductOverview.mjs` (`ai:product` — page intent is in `docs/AI_PROJECT_INDEX.md` and product intent in `docs/PRODUCT.md`)
 - `scripts/help.mjs` (`help`)
 - `.githooks/pre-commit` (`prepare`)
+
+**Safe removal order:** an existing app's `.githooks/pre-commit` runs `scripts/checkRecordIds.mjs` and `scripts/lintInvariants.mjs` under `set -e`. Deleting those scripts while leaving the hook active breaks every commit. Remove `.githooks/pre-commit`, the `prepare` script in `package.json`, and the retired scripts in the same change, then run `git config --unset core.hooksPath` in existing clones if the app keeps no git hooks of its own. If your app wants to keep any of these checks, simply keep the script (and its hook entry if used); the app then owns it.
 
 ## Preserve ownership
 
