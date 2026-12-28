@@ -1,14 +1,35 @@
-//? Report-only staleness check for hand-written docs carrying
-//? `<!-- @covers path1, path2 -->`. Always exits 0. Pure-Node ESM.
+// packages/mcp/ai/checkDocStaleness.mjs
+//
+// Report-only staleness check for HAND-WRITTEN docs (npm run ai:doc-staleness).
+//
+// The auto-generated indexes are local caches derived from code, while a
+// hand-written deep-dive (ARCHITECTURE_*.md,
+// a per-package AGENTS.md) can silently rot: the code it describes moves on and
+// nothing signals it. graph_status already does mtime-staleness, but ONLY for
+// docs/ai-graph.json vs src/. This generalises that idea to any prose doc.
+//
+// Mechanism: a doc OPTS IN by carrying a marker near the top —
+//   <!-- @covers packages/sync/src, docs/ARCHITECTURE_SYNC.md -->
+// (an HTML comment, invisible in rendered markdown). The check then asks git:
+// "how many commits have touched the covered code paths SINCE this doc was last
+// committed?" If that count crosses docs.stalenessThreshold (luckystack.ai.json),
+// it reports the doc as STALE with the count.
+//
+// OPT-IN by design: a doc with no @covers marker is skipped, so this never
+// fires on an existing codebase until someone wires a doc to its code. Always
+// exits 0 — it is a NUDGE, not a gate. Pure-Node ESM, no framework imports.
 
-import { promises as fs, realpathSync } from "node:fs";
+import { promises as fs } from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
 
 const safe = async (promise) => { try { return [null, await promise]; } catch (e) { return [e, null]; } };
 const safeSync = (fn) => { try { return [null, fn()]; } catch (e) { return [e, null]; } };
 const toPosix = (p) => p.replaceAll("\\", "/");
+
+// ---------------------------------------------------------------------------
+// Config
+// ---------------------------------------------------------------------------
 
 const loadThreshold = async (repoRoot) => {
   const [err, raw] = await safe(fs.readFile(path.join(repoRoot, "luckystack.ai.json"), "utf8"));
@@ -18,6 +39,10 @@ const loadThreshold = async (repoRoot) => {
   return Number.isInteger(t) && t >= 0 ? t : 5;
 };
 
+// ---------------------------------------------------------------------------
+// Git helpers (report-only; any failure degrades to "skip this doc")
+// ---------------------------------------------------------------------------
+
 const git = (repoRoot, args) => {
   try {
     return execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" }).trim();
@@ -26,6 +51,7 @@ const git = (repoRoot, args) => {
   }
 };
 
+// Last commit hash + unix-time that touched a given repo-relative path.
 const lastCommit = (repoRoot, relPath) => {
   const out = git(repoRoot, ["log", "-1", "--format=%H %ct", "--", relPath]);
   if (!out) return null;
@@ -33,13 +59,20 @@ const lastCommit = (repoRoot, relPath) => {
   return hash ? { hash, ct: Number(ct) } : null;
 };
 
+// Count commits touching `paths` in the range (sinceHash, HEAD].
 const commitsSince = (repoRoot, sinceHash, paths) => {
   const out = git(repoRoot, ["rev-list", "--count", `${sinceHash}..HEAD`, "--", ...paths]);
   return out === null ? null : Number(out);
 };
 
+// ---------------------------------------------------------------------------
+// Doc discovery
+// ---------------------------------------------------------------------------
+
 const COVERS_RE = /<!--\s*@covers\s+([^>]+?)\s*-->/;
 
+// Candidate hand-written docs: docs/**/*.md (excluding the AI_* generated ones
+// and decisions/, which are governed separately) + packages/*/AGENTS.md.
 const collectDocs = async (repoRoot) => {
   const out = [];
   const walk = async (dir) => {
@@ -56,6 +89,7 @@ const collectDocs = async (repoRoot) => {
     }
   };
   await walk(path.join(repoRoot, "docs"));
+  // per-package AGENTS.md
   const [, pkgs] = await safe(fs.readdir(path.join(repoRoot, "packages"), { withFileTypes: true }));
   for (const p of pkgs ?? []) {
     if (p.isDirectory()) out.push(path.join(repoRoot, "packages", p.name, "AGENTS.md"));
@@ -63,6 +97,8 @@ const collectDocs = async (repoRoot) => {
   return out;
 };
 
+// Parse the @covers marker (first 40 lines) → list of repo-relative path globs,
+// with trailing /** or /* stripped to a directory/file pathspec git understands.
 const parseCovers = (src) => {
   const head = src.split(/\r?\n/).slice(0, 40).join("\n");
   const m = head.match(COVERS_RE);
@@ -72,6 +108,10 @@ const parseCovers = (src) => {
     .map((s) => s.trim().replace(/\/\*+$/, "").replace(/\/+$/, ""))
     .filter(Boolean);
 };
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
 
 export const run = async (repoRoot = process.cwd()) => {
   const threshold = await loadThreshold(repoRoot);
@@ -87,7 +127,7 @@ export const run = async (repoRoot = process.cwd()) => {
     wired++;
     const rel = toPosix(path.relative(repoRoot, abs));
     const docCommit = lastCommit(repoRoot, rel);
-    if (!docCommit) continue;
+    if (!docCommit) continue; // uncommitted/new doc — can't be stale
     const behind = commitsSince(repoRoot, docCommit.hash, covers);
     if (behind === null) continue;
     if (behind >= threshold && behind > 0) {
@@ -116,20 +156,3 @@ export const run = async (repoRoot = process.cwd()) => {
   console.log("  Tune the threshold via `docs.stalenessThreshold` in luckystack.ai.json.");
   return 0;
 };
-
-const isDirectRun = () => {
-  const entry = process.argv[1];
-  if (!entry) return false;
-  try {
-    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return path.resolve(entry) === fileURLToPath(import.meta.url);
-  }
-};
-
-if (isDirectRun()) {
-  const [runErr] = await safe(run(process.cwd()));
-  if (runErr) {
-    safeSync(() => console.error(`[ai:doc-staleness] fatal: ${runErr.stack ?? runErr.message ?? runErr}`));
-  }
-}

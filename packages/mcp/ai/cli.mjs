@@ -1,12 +1,8 @@
 #!/usr/bin/env node
-//? `luckystack-ai <command>` — zero-SDK CLI for LuckyStack's AI-context
-//? generators. Plain Node ESM shipped as-is in @luckystack/mcp (no build step,
-//? no @modelcontextprotocol/sdk import) so both consumers and CI jobs without
-//? an MCP server can run it directly.
-
-import { realpathSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+//? `luckystack-ai <command>` — single executable entry point for LuckyStack's
+//? AI-context generators. Plain Node ESM shipped as-is in @luckystack/mcp (no
+//? build step, no @modelcontextprotocol/sdk import) so both consumers and CI
+//? jobs without an install can run it directly.
 
 const USAGE = [
   "Usage: luckystack-ai <command> [options]",
@@ -31,34 +27,34 @@ const COMMANDS = {
   "doc-staleness": "./checkDocStaleness.mjs",
 };
 
-export const runCli = async (argv = process.argv.slice(2), repoRoot = process.cwd()) => {
-  const [command, ...rest] = argv;
-  if (command === "--help" || command === "-h") {
-    console.log(USAGE);
-    return 0;
-  }
-  if (!command || !Object.hasOwn(COMMANDS, command)) {
-    if (command) console.error(`[luckystack-ai] unknown command: ${command}\n`);
-    console.error(USAGE);
-    return 2;
-  }
+const argv = process.argv.slice(2);
+const [command, ...rest] = argv;
 
+if (command === "--help" || command === "-h") {
+  console.log(USAGE);
+  process.exit(0);
+}
+
+if (!command || !Object.hasOwn(COMMANDS, command)) {
+  if (command) console.error(`[luckystack-ai] unknown command: ${command}\n`);
+  console.error(USAGE);
+  process.exit(2);
+}
+
+//? `doc-staleness` is always report-only, and `refresh --if-missing` runs in
+//? background boot / postinstall contexts where a degraded index must never
+//? fail startup or installation.
+const softExit =
+  command === "doc-staleness" ||
+  (command === "refresh" && rest.includes("--if-missing"));
+
+try {
   const mod = await import(COMMANDS[command]);
-  const code = await mod.run(repoRoot, rest);
-  return typeof code === "number" ? code : 0;
-};
-
-const isDirectRun = () => {
-  const entry = process.argv[1];
-  if (!entry) return false;
-  try {
-    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return path.resolve(entry) === fileURLToPath(import.meta.url);
+  const code = await mod.run(process.cwd(), rest);
+  if (typeof code === "number" && code !== 0) {
+    process.exit(softExit ? 0 : code);
   }
-};
-
-if (isDirectRun()) {
-  const code = await runCli();
-  if (code !== 0) process.exit(code);
+} catch (error) {
+  console.error(`[luckystack-ai] fatal (${command}): ${error?.stack ?? error?.message ?? error}`);
+  process.exit(softExit ? 0 : 1);
 }

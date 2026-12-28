@@ -1,11 +1,22 @@
-//? Regenerates docs/AI_CAPABILITIES.md — the AI's "before-you-reinvent" lookup.
-//? Scans installed @luckystack/* packages, local helpers/components/shims, the
-//? generated `Functions` injection map, and `_ProjectApiTypeMap`/`_ProjectSyncTypeMap`.
-//? Pure-Node ESM, no framework or compiler imports.
+// packages/mcp/ai/generateAiCapabilities.mjs
+//
+// Regenerates docs/AI_CAPABILITIES.md — the AI's "before-you-reinvent" lookup.
+// For every installed @luckystack/* package, every local helper in
+// `src/_functions/`, every component in `src/_components/`, every server-
+// function shim in `functions/`, every shared module in `shared/`, AND the
+// generated `Functions` injection map, list what exists right now in the
+// consumer's repo with regex-extracted callable signatures.
+//
+// AI sessions MUST re-run this script (`npm run ai:capabilities`) after
+// adding a new export to any of those locations, otherwise the next session
+// sees stale data and recreates work that already exists.
+//
+// Pure-Node ESM. No framework imports — this script runs during scaffolding
+// and CI before any package build step. Inline safe/safeSync helpers keep
+// the [err, result] tuple shape without pulling in @luckystack/core.
 
-import { promises as fs, realpathSync } from "node:fs";
+import { promises as fs } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 const safe = async (promise) => {
   try { return [null, await promise]; } catch (error) { return [error, null]; }
@@ -59,7 +70,8 @@ const walkFiles = async (rootDir, predicate) => {
 // Balanced-brace TypeScript object/interface scanner (strings + comments aware)
 // ---------------------------------------------------------------------------
 
-//? Advance past a single-quoted, double-quoted, or template string starting at `i`.
+//? Advance past a single-quoted, double-quoted, or template string starting at
+//? `start` so braces or semicolons inside literal types cannot corrupt depth.
 const skipString = (src, start) => {
   const quote = src[start];
   let i = start + 1;
@@ -153,6 +165,7 @@ const skipToMemberEnd = (src, start) => {
     else if (ch === "[") bracket += 1;
     else if (ch === "]") { if (bracket > 0) bracket -= 1; }
     else if (ch === "<") angle += 1;
+    //? `=>` is an arrow function, never a closing generic angle bracket.
     else if (ch === ">" && src[i - 1] !== "=" && angle > 0) angle -= 1;
     else if ((ch === ";" || ch === ",") && brace === 0 && paren === 0 && bracket === 0 && angle === 0) {
       return i;
@@ -232,15 +245,23 @@ const isPureBraceBlock = (text) =>
 
 // ---------------------------------------------------------------------------
 // Signature extraction — regex-based, lossy by design (no TS compiler dep).
+// Captures the shape between `(` and `)` plus the return-type annotation.
+// Falls back to the export name alone when a pattern doesn't match cleanly.
 // ---------------------------------------------------------------------------
 
 const escapeRegex = (s) => s.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const trimSig = (s) => s.replaceAll(/\s+/g, " ").trim();
 
+//? Try patterns in priority order against the file source. Returns the
+//? best-effort callable shape, or just the name if nothing matched.
 const extractSignatureForName = (source, name) => {
   const escaped = escapeRegex(name);
 
+  // Arrow function: `export const foo = (args): Ret => …`
+  // or `export const foo = async (args): Promise<…> => …`
+  // The non-greedy `[^)]*?` doesn't balance nested parens — generic
+  // function args (`a: () => boolean`) get truncated. Acceptable.
   const arrow = new RegExp(
     `^\\s*export\\s+(?:const|let)\\s+${escaped}\\s*(?::[^=\\n]+)?\\s*=\\s*(async\\s+)?\\(([^)]*?)\\)\\s*(?::\\s*([^=\\n{]+?))?\\s*=>`,
     "m",
@@ -252,6 +273,7 @@ const extractSignatureForName = (source, name) => {
     return `${name}(${args})${ret ? `: ${ret}` : ""}`;
   }
 
+  // Function declaration: `export function foo(args): Ret {`
   const fn = new RegExp(
     `^\\s*export\\s+(?:async\\s+)?function\\s*\\*?\\s*${escaped}\\s*(?:<[^>]*>)?\\s*\\(([^)]*?)\\)\\s*(?::\\s*([^\\n{]+?))?\\s*\\{`,
     "m",
@@ -263,11 +285,13 @@ const extractSignatureForName = (source, name) => {
     return `${name}(${args})${ret ? `: ${ret}` : ""}`;
   }
 
+  // Type / interface / class / enum — render as their declaration kind.
   if (new RegExp(`^\\s*export\\s+type\\s+${escaped}\\b`, "m").test(source)) return `type ${name}`;
   if (new RegExp(`^\\s*export\\s+interface\\s+${escaped}\\b`, "m").test(source)) return `interface ${name}`;
   if (new RegExp(`^\\s*export\\s+class\\s+${escaped}\\b`, "m").test(source)) return `class ${name}`;
   if (new RegExp(`^\\s*export\\s+enum\\s+${escaped}\\b`, "m").test(source)) return `enum ${name}`;
 
+  // `export const foo: SomeType = …`
   const annotated = new RegExp(
     `^\\s*export\\s+(?:const|let)\\s+${escaped}\\s*:\\s*([^=\\n]+?)\\s*=`,
     "m",
@@ -277,6 +301,7 @@ const extractSignatureForName = (source, name) => {
     return `${name}: ${trimSig(annotatedMatch[1])}`;
   }
 
+  // `export const foo = { … }` or `[ … ]` — value-shape fallback.
   const lit = new RegExp(`^\\s*export\\s+(?:const|let)\\s+${escaped}\\s*=\\s*(\\{|\\[)`, "m");
   const litMatch = lit.exec(source);
   if (litMatch) return `${name}: ${litMatch[1] === "{" ? "object" : "array"}`;
@@ -285,12 +310,14 @@ const extractSignatureForName = (source, name) => {
 };
 
 const extractDefaultReExportTarget = (source) => {
+  // `export { default } from 'path'` — return the path.
   const re = /^\s*export\s+\{[^}]*\bdefault\b[^}]*\}\s+from\s+["']([^"']+)["']/m;
   const m = re.exec(source);
   return m ? m[1] : null;
 };
 
 const extractWildcardReExportTarget = (source) => {
+  // `export * from 'path'` — return the path. Skipped if `export * as ns`.
   const re = /^\s*export\s+\*\s+from\s+["']([^"']+)["']/m;
   const m = re.exec(source);
   return m ? m[1] : null;
@@ -318,6 +345,8 @@ const extractExports = (source) => {
     let match;
     while ((match = pattern.exec(source)) !== null) named.add(match[1]);
   }
+  //? `export { a, b as c }` — collect both forms (with or without
+  //? `from 'module'`). Wildcard re-exports are skipped.
   const namedReExport = /^\s*export\s+\{([^}]+)\}(?:\s+from\s+["']([^"']+)["'])?/gm;
   let m;
   while ((m = namedReExport.exec(source)) !== null) {
@@ -484,8 +513,9 @@ const buildFunctionsMapSection = async (source) => {
 // ---------------------------------------------------------------------------
 
 //? Walks `type _ProjectXTypeMap = { <page>: { <name>: { <version>: { …meta… } } } };`
-//? using balanced braces so single/double/bare keys and arbitrary indentation
-//? (formatted or unformatted generated types) all parse identically.
+//? and returns `[{ page, name, version, body, fields }]` rows. Uses balanced
+//? braces so single/double/bare keys (e.g. `'reset-password'` or `"reset-password"`)
+//? and arbitrary indentation parse identically without matching nested fields.
 export const parseRouteMap = (source, typeAliasName) => {
   const reTypeAlias = new RegExp(`\\btype\\s+${escapeRegex(typeAliasName)}\\s*=\\s*\\{`);
   const aliasMatch = reTypeAlias.exec(source);
@@ -524,15 +554,19 @@ export const parseRouteMap = (source, typeAliasName) => {
 
 const stripQuotes = (raw) => raw.replace(/^['"]|['"]$/g, "");
 
+//? Stream slots come in two shapes: `stream: never;` and a typed object block
+//? `stream: { … }`. Returns `true` for any typed stream, `false` for `never`
+//? or absent.
 const hasTypedStreamField = (fields, fieldName) => {
   const val = fields.get(fieldName);
   return val !== undefined && val !== "never";
 };
 
 //? Detect whether a per-route business-logic test stub exists alongside
-//? the route source. Root-level routes (`src/_api/session_v1.ts`) appear under
-//? the `system` page in `_ProjectApiTypeMap`, so fall back to `src/_api/` when
-//? `page === "system"`.
+//? the route source. Looks for `<name>_v<N>.tests.ts` in `_api/` and
+//? `<name>_server_v<N>.tests.ts` in `_sync/`. Path-aware so nested pages
+//? like `admin/users/_api/...` resolve correctly; root-level routes appear
+//? under `system` in `_ProjectApiTypeMap` and fall back to `src/_api/`.
 const hasTestFile = async (repoRoot, kind, page, name, version) => {
   const subdir = kind === "api" ? "_api" : "_sync";
   const filename = kind === "api" ? `${name}_${version}.tests.ts` : `${name}_server_${version}.tests.ts`;
@@ -659,25 +693,6 @@ export const run = async (repoRoot = process.cwd()) => {
     console.error(`[ai:capabilities] FAILED to write ${outputFile}: ${writeErr.message}`);
     return 1;
   }
-  console.log("[ai:capabilities] generated docs/AI_CAPABILITIES.md");
+  console.log(`[ai:capabilities] generated docs/AI_CAPABILITIES.md`);
   return 0;
 };
-
-const isDirectRun = () => {
-  const entry = process.argv[1];
-  if (!entry) return false;
-  try {
-    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return path.resolve(entry) === fileURLToPath(import.meta.url);
-  }
-};
-
-if (isDirectRun()) {
-  const [runErr, code] = await safe(run(process.cwd()));
-  if (runErr) {
-    safeSync(() => console.error(`[ai:capabilities] fatal: ${runErr.stack ?? runErr.message ?? runErr}`));
-    process.exit(1);
-  }
-  if (code !== 0) process.exit(code);
-}

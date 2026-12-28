@@ -1,25 +1,44 @@
-//? Rebuilds every AI-context artifact under docs/ in parallel.
-//? These artifacts are a local cache (gitignored), not committed content.
-//?
-//? Usage:
-//?   luckystack-ai refresh
-//?   luckystack-ai refresh --if-missing
-//?   luckystack-ai refresh --extra scripts/generateAiIndex.mjs:docs/AI_QUICK_INDEX.md
+// packages/mcp/ai/aiRefresh.mjs
+//
+// Rebuilds every AI-context artifact under docs/. These artifacts are a LOCAL
+// CACHE, not repo content: they are gitignored, because each of them is a
+// derived second answer to a question the code already answers, and a committed
+// second answer is the one that drifts. With nothing in git there is nothing to
+// drift FROM — no drift gate, no hook that stages generated output, no index
+// diff in 200 of 411 commits.
+//
+// The generators are independent (none reads another's output) and each is a
+// separate process, so they all run CONCURRENTLY: wall-clock is the slowest
+// generator instead of the sum.
+//
+// Usage:
+//   luckystack-ai refresh                rebuild everything
+//   luckystack-ai refresh --if-missing   build only artifacts that are absent
+//                                        (MCP server boot / framework postinstall:
+//                                        a fresh clone gets working MCP lookups,
+//                                        and a generator failure degrades the
+//                                        tooling instead of breaking startup)
+//   luckystack-ai refresh --extra <script[:artifact]>
+//                                        also run a project-local generator
+//                                        (used by the framework repo for
+//                                        scripts/generateAiIndex.mjs)
 
 import { spawn } from "node:child_process";
-import { promises as fs, realpathSync } from "node:fs";
+import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const AI_DIR = path.dirname(fileURLToPath(import.meta.url));
+const CLI_PATH = path.join(AI_DIR, "cli.mjs");
 
-//? [generator filename in packages/mcp/ai/, relative artifact path in project].
-const BUILTIN_GENERATORS = [
-  ["generateAiCapabilities.mjs", "docs/AI_CAPABILITIES.md"],
-  ["generateProjectIndex.mjs", "docs/AI_PROJECT_INDEX.md"],
-  ["generateDecisionsIndex.mjs", "docs/AI_DECISIONS_INDEX.md"],
-  ["generateLessonsIndex.mjs", "docs/AI_LESSONS_INDEX.md"],
-  ["generateGraph.mjs", "docs/ai-graph.json"],
+//? [luckystack-ai subcommand, the artifact it produces]. Built-in generators
+//? run through `cli.mjs <command>` so `cli.mjs` stays the single entry point.
+const GENERATORS = [
+  ["capabilities", "docs/AI_CAPABILITIES.md"],
+  ["project-index", "docs/AI_PROJECT_INDEX.md"],
+  ["decisions", "docs/AI_DECISIONS_INDEX.md"],
+  ["lessons", "docs/AI_LESSONS_INDEX.md"],
+  ["graph", "docs/ai-graph.json"],
 ];
 
 const safe = async (promise) => {
@@ -31,10 +50,10 @@ const exists = async (absPath) => {
   return err === null;
 };
 
-//? Parse `--extra <script[:artifact]>` arguments (may be repeated).
-//? Allows the framework repo to include framework-only scripts like
-//? `scripts/generateAiIndex.mjs:docs/AI_QUICK_INDEX.md` without shipping them.
-const parseExtraSpecs = (argv, repoRoot) => {
+//? Parse repeatable `--extra <script[:artifact]>` specs resolved against the
+//? project root. A script that does not exist in this project is skipped
+//? silently, matching the old optional-generator behaviour.
+const parseExtras = (argv, repoRoot) => {
   const extras = [];
   for (let i = 0; i < argv.length; i++) {
     let raw = null;
@@ -44,49 +63,57 @@ const parseExtraSpecs = (argv, repoRoot) => {
       raw = argv[i].slice("--extra=".length);
     }
     if (!raw) continue;
-    const colonIdx = raw.indexOf(":");
-    const scriptRel = colonIdx === -1 ? raw : raw.slice(0, colonIdx);
-    const artifactRel = colonIdx === -1 ? null : raw.slice(colonIdx + 1) || null;
+    const colon = raw.indexOf(":");
+    const scriptRel = colon === -1 ? raw : raw.slice(0, colon);
+    const artifactRel = colon === -1 ? null : raw.slice(colon + 1) || null;
     extras.push({
       label: scriptRel,
-      scriptAbs: path.resolve(repoRoot, scriptRel),
-      artifactAbs: artifactRel ? path.resolve(repoRoot, artifactRel) : null,
+      args: [path.resolve(repoRoot, scriptRel)],
+      scriptPath: path.resolve(repoRoot, scriptRel),
+      artifactPath: artifactRel ? path.resolve(repoRoot, artifactRel) : null,
     });
   }
   return extras;
 };
 
-const runGenerator = (entry, repoRoot) => new Promise((resolve) => {
-  const child = spawn(process.execPath, [entry.scriptAbs], {
+const runTask = (task, repoRoot) => new Promise((resolve) => {
+  const child = spawn(process.execPath, task.args, {
     cwd: repoRoot,
     stdio: ["ignore", "pipe", "pipe"],
   });
   let out = "";
   child.stdout.on("data", (chunk) => { out += String(chunk); });
   child.stderr.on("data", (chunk) => { out += String(chunk); });
-  child.on("error", (error) => resolve({ label: entry.label, ok: false, out: error.message }));
-  child.on("close", (code) => resolve({ label: entry.label, ok: code === 0, out: out.trim() }));
+  child.on("error", (error) => resolve({ label: task.label, ok: false, out: error.message }));
+  child.on("close", (code) => resolve({ label: task.label, ok: code === 0, out: out.trim() }));
 });
+
+//? Filter a stage down to what should actually run: scripts that exist, minus
+//? (under --if-missing) the ones whose artifact is already on disk.
+const plan = async (tasks, ifMissing) => {
+  const selected = [];
+  for (const task of tasks) {
+    if (task.scriptPath && !(await exists(task.scriptPath))) continue;
+    if (ifMissing && task.artifactPath && await exists(task.artifactPath)) continue;
+    selected.push(task);
+  }
+  return selected;
+};
 
 export const run = async (repoRoot = process.cwd(), argv = []) => {
   const ifMissing = argv.includes("--if-missing");
-  const candidates = [
-    ...parseExtraSpecs(argv, repoRoot),
-    ...BUILTIN_GENERATORS.map(([script, artifact]) => ({
-      label: script,
-      scriptAbs: path.join(AI_DIR, script),
-      artifactAbs: path.join(repoRoot, artifact),
+  const tasks = [
+    ...parseExtras(argv, repoRoot),
+    ...GENERATORS.map(([command, artifact]) => ({
+      label: command,
+      args: [CLI_PATH, command],
+      scriptPath: CLI_PATH,
+      artifactPath: path.join(repoRoot, artifact),
     })),
   ];
 
-  const selected = [];
-  for (const entry of candidates) {
-    if (!(await exists(entry.scriptAbs))) continue;
-    if (ifMissing && entry.artifactAbs && await exists(entry.artifactAbs)) continue;
-    selected.push(entry);
-  }
-
-  const results = await Promise.all(selected.map((entry) => runGenerator(entry, repoRoot)));
+  const selected = await plan(tasks, ifMissing);
+  const results = await Promise.all(selected.map((task) => runTask(task, repoRoot)));
 
   if (results.length === 0) {
     console.log(ifMissing ? "[ai:refresh] all artifacts present — nothing to build." : "[ai:refresh] no generators found.");
@@ -104,28 +131,9 @@ export const run = async (repoRoot = process.cwd(), argv = []) => {
     return 0;
   }
 
-  //? Under --if-missing this runs in the background or during install: report
-  //? the failure loudly but exit 0 so degraded indexes never break startup.
+  //? Under --if-missing this runs in the background on MCP boot (or framework
+  //? postinstall): report the failure loudly but exit 0, because a broken index
+  //? is a degraded lookup, not a broken server or install.
   console.error(`[ai:refresh] ${label} rebuilt; failed: ${failed.map((f) => f.label).join(", ")}`);
   return ifMissing ? 0 : 1;
 };
-
-const isDirectRun = () => {
-  const entry = process.argv[1];
-  if (!entry) return false;
-  try {
-    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return path.resolve(entry) === fileURLToPath(import.meta.url);
-  }
-};
-
-if (isDirectRun()) {
-  const argv = process.argv.slice(2);
-  const [runErr, code] = await safe(run(process.cwd(), argv));
-  if (runErr) {
-    console.error(`[ai:refresh] fatal: ${runErr.stack ?? runErr.message ?? runErr}`);
-    process.exit(argv.includes("--if-missing") ? 0 : 1);
-  }
-  if (code !== 0) process.exit(code);
-}

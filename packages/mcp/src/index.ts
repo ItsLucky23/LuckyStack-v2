@@ -386,10 +386,10 @@ server.registerTool(
 //? the consumer `postinstall` hook, which broke `npm ci --omit=dev`). Never
 //? writes to stdout (stdout is the MCP protocol channel) and never fails boot.
 const startBackgroundRefresh = (root: string): void => {
-  const refreshScript = fileURLToPath(new URL('../ai/aiRefresh.mjs', import.meta.url));
-  if (!existsSync(refreshScript)) return;
+  const cliScript = fileURLToPath(new URL('../ai/cli.mjs', import.meta.url));
+  if (!existsSync(cliScript)) return;
   try {
-    const child = spawn(process.execPath, [refreshScript, '--if-missing'], {
+    const child = spawn(process.execPath, [cliScript, 'refresh', '--if-missing'], {
       cwd: root,
       stdio: ['ignore', 'ignore', 'pipe'],
     });

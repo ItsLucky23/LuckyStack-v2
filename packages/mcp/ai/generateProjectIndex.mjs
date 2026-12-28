@@ -1,18 +1,25 @@
-//? Regenerates docs/AI_PROJECT_INDEX.md — structural map of the project's own
-//? code (routes, pages, helpers, components and cross-references).
-//? Pure-Node ESM, no framework imports.
+// packages/mcp/ai/generateProjectIndex.mjs
+//
+// Regenerates docs/AI_PROJECT_INDEX.md — the AI's structural map of the
+// CONSUMER's own project code. Distinct from AI_QUICK_INDEX.md (framework
+// surfaces) and AI_CAPABILITIES.md (installed packages + flat exports):
+// this index covers routes, pages, helpers, components AND the cross-
+// references between them, so AI agents can answer "what calls this?" /
+// "which routes touch this helper?" without re-walking src/ each session.
+//
+// Pure-Node ESM. No framework imports — runs without any TS build step.
+// Inline safe helper mirrors the pattern from generateAiCapabilities.mjs.
 
-import { promises as fs, realpathSync } from "node:fs";
+import { promises as fs } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 const safe = async (promise) => {
   try { return [null, await promise]; } catch (error) { return [error, null]; }
 };
 
-const safeSync = (fn) => {
-  try { return [null, fn()]; } catch (error) { return [error, null]; }
-};
+// ---------------------------------------------------------------------------
+// Tiny IO helpers
+// ---------------------------------------------------------------------------
 
 const readTextFile = async (absPath) => {
   const [err, content] = await safe(fs.readFile(absPath, "utf8"));
@@ -55,8 +62,8 @@ export const formatRouteSegment = (segment) => {
   return segment;
 };
 
-//? Derive the rendered URL route from a `src/`-relative `page.tsx` path.
-//? Invisible-parent folders (`_<name>`) contribute no URL segment.
+//? Route derived from folder, with `_<folder>` folders contributing no segment
+//? and dynamic bracket segments converted to router param syntax.
 export const routeFromPageFile = (relFromSrcPath) => {
   const folder = path.posix.dirname(toPosix(relFromSrcPath));
   const segments = folder === "."
@@ -67,18 +74,27 @@ export const routeFromPageFile = (relFromSrcPath) => {
 
 // ---------------------------------------------------------------------------
 // Lightweight extractors — regex-based, lossy by design (no TS compiler dep).
+// Each tolerates parse failures and falls back to empty / null values so a
+// single weird file never crashes the index.
 // ---------------------------------------------------------------------------
 
 const stripBlockComments = (src) => src.replaceAll(/\/\*[\s\S]*?\*\//g, "");
 
+// Pull the very first top-of-file summary line. Recognises:
+//   //? summary text
+//   // summary text
+//   /** summary text */  (single-line JSDoc)
+//   /**\n * summary text  (multi-line JSDoc — first non-blank * line)
 const extractFileSummary = (src) => {
   const lines = src.split(/\r?\n/);
   for (let i = 0; i < Math.min(lines.length, 20); i++) {
     const raw = lines[i].trim();
     if (!raw) continue;
+    // JSDoc block
     if (raw.startsWith("/**")) {
       const single = raw.match(/^\/\*\*\s*(.+?)\s*\*\/$/);
       if (single) return single[1];
+      // Walk forward looking for first non-empty * line that isn't a @tag
       for (let j = i + 1; j < Math.min(lines.length, i + 15); j++) {
         const inner = lines[j].trim().replace(/^\*\s?/, "").trim();
         if (!inner || inner.startsWith("@") || inner === "*/") {
@@ -89,14 +105,21 @@ const extractFileSummary = (src) => {
       }
       return null;
     }
+    //? An `intent:` line is the INTENT column, not the summary — skip it so the
+    //? two columns don't print the same sentence twice.
     if (/^\/\/\??\s*intent:/i.test(raw)) continue;
+    // `//?` framework convention
     if (raw.startsWith("//?")) return raw.replace(/^\/\/\?\s*/, "").trim();
+    // Plain `//`
     if (raw.startsWith("//")) return raw.replace(/^\/\/+\s*/, "").trim();
+    // First code line — no summary
     return null;
   }
   return null;
 };
 
+// Extracts JSDoc `@docs owner`, `@docs tags`, `@docs deprecated` from
+// the FIRST `/** ... */` block in the file. Mirrors apiMeta.ts's tag set.
 const extractDocsMeta = (src) => {
   const blockMatch = src.match(/\/\*\*([\s\S]*?)\*\//);
   if (!blockMatch) return { owner: null, tags: [], deprecated: null };
@@ -111,6 +134,9 @@ const extractDocsMeta = (src) => {
   };
 };
 
+// Match `export const NAME[: T] = VALUE`. Value-side is a best-effort capture
+// that stops at `;` or end-of-line. Multi-line object literals are truncated;
+// we re-stitch them via a brace-balance scan below for the `auth` case.
 const extractStringExport = (src, name) => {
   const re = new RegExp(`^\\s*export\\s+const\\s+${name}\\s*(?::[^=\\n]+)?\\s*=\\s*(['"\\\`])([^'"\`\\n]+)\\1`, "m");
   const m = src.match(re);
@@ -124,10 +150,11 @@ const extractNumberOrFalseExport = (src, name) => {
 };
 
 const extractAuthShape = (src) => {
+  // Find the start of the object literal after `export const auth ...= {`.
   const startRe = /^\s*export\s+const\s+auth\s*(?::\s*AuthProps)?\s*=\s*\{/m;
   const startMatch = startRe.exec(src);
   if (!startMatch) return null;
-  const startIdx = startMatch.index + startMatch[0].length - 1;
+  const startIdx = startMatch.index + startMatch[0].length - 1; // position of `{`
   let depth = 0;
   let endIdx = -1;
   for (let i = startIdx; i < src.length; i++) {
@@ -147,12 +174,17 @@ const extractAuthShape = (src) => {
   if (additionalMatch) {
     const inside = additionalMatch[1].trim();
     if (inside.length > 0) {
-      let bracketDepth = 0;
+      //? Count comma-separated TOP-LEVEL array entries (depth-0 commas) rather
+      //? than `{` chars: `additional:[isAdmin, isOwner]` (function refs, zero
+      //? braces) previously collapsed to 1, under-reporting a security-relevant
+      //? column; inline-object predicates over-counted. Track bracket depth so
+      //? commas inside a nested `{}`/`[]`/`()` don't split an entry.
+      let depth = 0;
       additionalCount = 1;
       for (const ch of inside) {
-        if (ch === "{" || ch === "[" || ch === "(") bracketDepth++;
-        else if (ch === "}" || ch === "]" || ch === ")") bracketDepth--;
-        else if (ch === "," && bracketDepth === 0) additionalCount++;
+        if (ch === "{" || ch === "[" || ch === "(") depth++;
+        else if (ch === "}" || ch === "]" || ch === ")") depth--;
+        else if (ch === "," && depth === 0) additionalCount++;
       }
     }
   }
@@ -187,6 +219,8 @@ const extractExports = (src) => {
   return [...names].sort();
 };
 
+// `import { Foo, Bar } from '../../_functions/x';` -> { source: '.../_functions/x', names: ['Foo','Bar'] }
+// Default imports + namespace imports are captured under a single synthetic name.
 const extractImports = (src) => {
   const out = [];
   const re = /import\s+(?:type\s+)?(?:\{([^}]+)\}|([A-Za-z_$][\w$]*)|\*\s+as\s+([A-Za-z_$][\w$]*))?\s*(?:,\s*\{([^}]+)\})?\s*from\s+['"]([^'"]+)['"]/g;
@@ -220,6 +254,10 @@ const scanApiRoutes = async (srcDir) => {
     if (src === null) continue;
     const noBlock = stripBlockComments(src);
     const rel = toPosix(path.relative(srcDir, abs));
+    // path: [<pageSegments>/]<routeName>/<version> — the page segment is
+    // OPTIONAL. `src/_api/session_v1.ts` and `logout_v1.ts` are root routes the
+    // scaffold itself ships; requiring a segment dropped them from the index
+    // while they stayed perfectly routable, so `find_route` reported them absent.
     const m = rel.match(/^(?:(.*)\/)?_api\/([A-Za-z0-9_-]+)_v(\d+)\.ts$/);
     if (!m) continue;
     const [, page, routeName, version] = m;
@@ -252,6 +290,7 @@ const scanSyncRoutes = async (srcDir) => {
     if (src === null) continue;
     const noBlock = stripBlockComments(src);
     const rel = toPosix(path.relative(srcDir, abs));
+    // Page segment optional — same root-route reason as scanApiRoutes.
     const m = rel.match(/^(?:(.*)\/)?_sync\/([A-Za-z0-9_-]+)_(server|client)_v(\d+)\.ts$/);
     if (!m) continue;
     const [, page, syncName, kind, version] = m;
@@ -288,11 +327,19 @@ const scanSyncRoutes = async (srcDir) => {
   return [...byRoute.values()].sort((a, b) => a.route.localeCompare(b.route));
 };
 
+//? The INTENT layer: a one-line `//? intent: <plain language>` at the top of a
+//? page.tsx saying what the page is FOR. It lives here rather than in a separate
+//? generated overview because that overview had no MCP tool — its only consumer
+//? was a mandatory whole-file read at session start, of content already present
+//? in the two places it was copied from. `find_route` reaches this table.
 const extractIntent = (src) => {
   const lines = src.split(/\r?\n/).slice(0, 30);
   for (let i = 0; i < lines.length; i++) {
     const m = lines[i].match(/^\s*\/\/\??\s*intent:\s*(.+?)\s*$/i);
     if (!m) continue;
+    //? Greedily consume subsequent `//?`/`//` continuation lines so a wrapped
+    //? multi-line `//? intent:` isn't truncated to its first line. Stop at the
+    //? first line that isn't a comment or that starts a new `key:` directive.
     const parts = [m[1].trim()];
     for (let j = i + 1; j < lines.length; j++) {
       const cont = lines[j].match(/^\s*\/\/\??\s*(.+?)\s*$/);
@@ -313,8 +360,11 @@ const scanPages = async (srcDir) => {
     if (src === null) continue;
     const noBlock = stripBlockComments(src);
     const rel = toPosix(path.relative(srcDir, abs));
+    // route: derived from folder, with `_<folder>` folders contributing no segment.
     const folder = path.posix.dirname(rel);
     const route = routeFromPageFile(rel);
+    // Skip pages under a folder that begins with `_` and has no non-underscore parent
+    // (invalid placement is handled by audit skills; we still show the file).
     const inReservedOnly = folder !== "." && folder.split("/").every((s) => s.startsWith("_"));
     rows.push({
       route,
@@ -355,6 +405,7 @@ const scanHelpersOrComponents = async (srcDir, subDir, ext) => {
 // ---------------------------------------------------------------------------
 
 const buildExportLookup = (entries, marker) => {
+  // Map: "<marker>/<basename-without-ext>" -> array of { file, exportName }
   const lookup = new Map();
   for (const entry of entries) {
     const baseNoExt = entry.file.replace(/\.(tsx?|jsx?|mjs)$/, "");
@@ -368,15 +419,20 @@ const buildExportLookup = (entries, marker) => {
 };
 
 const resolveImportTarget = (srcDir, importer, importSource) => {
+  // Resolve a relative import path against the importer's directory.
+  // Returns the path relative to SRC_DIR (without extension), or null if
+  // it's a package import / not under src/.
   if (!importSource.startsWith(".")) return null;
   const importerDir = path.dirname(path.join(srcDir, importer));
   const resolvedAbs = path.normalize(path.join(importerDir, importSource));
   const relSrc = toPosix(path.relative(srcDir, resolvedAbs));
   if (relSrc.startsWith("..")) return null;
+  // Strip extension if present, leave for lookup-key matching
   return relSrc.replace(/\.(tsx?|jsx?|mjs)$/, "");
 };
 
 const recordCallers = (srcDir, callers, helperLookup, componentLookup) => {
+  // callers = [{ importerLabel, imports }]
   for (const { importerLabel, importerRel, imports } of callers) {
     for (const imp of imports) {
       const target = resolveImportTarget(srcDir, importerRel, imp.source);
@@ -385,10 +441,12 @@ const recordCallers = (srcDir, callers, helperLookup, componentLookup) => {
       if (imp.defaultName) namesToCheck.push("default");
       if (imp.namespace) namesToCheck.push("*");
       for (const exportName of namesToCheck) {
-        const key = `${target}::${exportName}`;
-        if (helperLookup.has(key)) helperLookup.get(key).callers.push(importerLabel);
-        else if (componentLookup.has(key)) componentLookup.get(key).callers.push(importerLabel);
+        const helperKey = `${target}::${exportName}`;
+        const compKey = `${target}::${exportName}`;
+        if (helperLookup.has(helperKey)) helperLookup.get(helperKey).callers.push(importerLabel);
+        else if (componentLookup.has(compKey)) componentLookup.get(compKey).callers.push(importerLabel);
         else if (imp.namespace) {
+          // Namespace import — check if ANY export from that target is in our lookups
           for (const [, entry] of helperLookup) {
             if (entry.file.replace(/\.(tsx?|jsx?|mjs)$/, "") === target) entry.callers.push(importerLabel);
           }
@@ -490,9 +548,19 @@ const renderUnused = (lookup, label) => {
   return renderTable([label, "Path"], rows);
 };
 
+// ---------------------------------------------------------------------------
+// Document assembly
+// ---------------------------------------------------------------------------
+
+// Test-coverage summary over all routes. The optional per-route `@docs owner`
+// tag still renders in the "Owner" column above; no aggregate ownership table
+// is emitted — on a codebase where nobody sets the tag it is pure noise.
 const renderCoverage = (routes) => {
+  // `method` exists on API rows, `serverFile` on sync rows — use it to label kind.
   const kindOf = (r) => ("serverFile" in r ? "sync" : "api");
   const out = [];
+
+  // Coverage: routes with a sibling per-route `.tests.ts`.
   const untested = routes.filter((r) => !r.tested);
   const total = routes.length;
   out.push(`**Test coverage**: ${total - untested.length}/${total} routes have a per-route \`.tests.ts\`.`);
@@ -564,6 +632,10 @@ const buildDocument = (data) => {
   return parts.join("\n");
 };
 
+// ---------------------------------------------------------------------------
+// Entrypoint
+// ---------------------------------------------------------------------------
+
 export const run = async (repoRoot = process.cwd()) => {
   const srcDir = path.join(repoRoot, "src");
   const outputFile = path.join(repoRoot, "docs", "AI_PROJECT_INDEX.md");
@@ -612,22 +684,3 @@ export const run = async (repoRoot = process.cwd()) => {
   );
   return 0;
 };
-
-const isDirectRun = () => {
-  const entry = process.argv[1];
-  if (!entry) return false;
-  try {
-    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return path.resolve(entry) === fileURLToPath(import.meta.url);
-  }
-};
-
-if (isDirectRun()) {
-  const [runErr, code] = await safe(run(process.cwd()));
-  if (runErr) {
-    safeSync(() => console.error(`[ai:project-index] fatal: ${runErr.stack ?? runErr.message ?? runErr}`));
-    process.exit(1);
-  }
-  if (code !== 0) process.exit(code);
-}

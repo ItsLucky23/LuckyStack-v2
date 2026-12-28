@@ -1,12 +1,27 @@
-//? Regenerates docs/AI_LESSONS_INDEX.md from docs/lessons/NNNN-slug.md.
-//? Pure-Node ESM, deterministic (no timestamps).
+// packages/mcp/ai/generateLessonsIndex.mjs
+//
+// Regenerates docs/AI_LESSONS_INDEX.md — the project-wide, committed record of
+// "what we tried, what FAILED, and why" (the pitfalls layer).
+//
+// Distinct from the other memory surfaces — keep them separate:
+//   - docs/decisions/  = WHY it is this way / why-not-Y (durable choice).
+//   - branch-logs/      = WHAT happened, per prompt (the firehose).
+//   - docs/lessons/     = what FAILED and the takeaway (this file's source).
+// Branch-logs are per-branch; the per-developer ~/.claude memory is private and
+// uncommitted; neither is a shared, searchable, project-wide pitfalls layer —
+// so the same dead-ends get rediscovered. This is that missing layer.
+//
+// Source of truth: docs/lessons/NNNN-slug.md (one lesson per file, frontmatter +
+// narrative). The template seed (0000-template.md) is skipped. The MCP tools
+// `find_lesson` / `get_lesson` query the result.
+//
+// Pure-Node ESM. Deterministic (no timestamps) — a no-op run leaves the
+// output byte-identical. Mirrors generateDecisionsIndex.mjs.
 
-import { promises as fs, existsSync, realpathSync } from "node:fs";
+import { promises as fs, existsSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 const safe = async (promise) => { try { return [null, await promise]; } catch (error) { return [error, null]; } };
-const safeSync = (fn) => { try { return [null, fn()]; } catch (error) { return [error, null]; } };
 const toPosix = (p) => p.replaceAll("\\", "/");
 
 const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---/;
@@ -58,7 +73,7 @@ const scanLessons = async (repoRoot) => {
     if (!entry.isFile()) continue;
     const fm = entry.name.match(LESSON_FILE_RE);
     if (!fm) continue;
-    if (fm[1] === "0000") continue;
+    if (fm[1] === "0000") continue; // template seed
     const abs = path.join(lessonsDir, entry.name);
     const [err, src] = await safe(fs.readFile(abs, "utf8"));
     if (err || src === null) continue;
@@ -72,6 +87,7 @@ const scanLessons = async (repoRoot) => {
       area: typeof front.area === "string" ? front.area : "",
       date: typeof front.date === "string" ? front.date : "",
       tags: Array.isArray(front.tags) ? front.tags : [],
+      // The takeaway: prefer "How to avoid", fall back to "Lesson" / "Takeaway".
       takeaway: extractSection(src, "How to avoid") ?? extractSection(src, "Lesson") ?? extractSection(src, "Takeaway"),
     });
   }
@@ -96,6 +112,10 @@ const renderTable = (header, rows) => {
   return out.join("\n");
 };
 
+//? The protocol lives at `docs/LESSONS_PROTOCOL.md` in the framework repo and at
+//? `docs/luckystack/LESSONS_PROTOCOL.md` in a scaffolded project. Probing beats
+//? shipping a second copy of the protocol so the literal always resolves — that
+//? copy is what silently goes stale and then contradicts the real one.
 const protocolPath = (repoRoot) => (
   existsSync(path.join(repoRoot, "docs", "LESSONS_PROTOCOL.md"))
     ? "docs/LESSONS_PROTOCOL.md"
@@ -164,22 +184,3 @@ export const run = async (repoRoot = process.cwd()) => {
   console.log(`[ai:lessons] generated ${toPosix(path.relative(repoRoot, outputFile))} (${rows.length} lesson${rows.length === 1 ? "" : "s"})`);
   return 0;
 };
-
-const isDirectRun = () => {
-  const entry = process.argv[1];
-  if (!entry) return false;
-  try {
-    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return path.resolve(entry) === fileURLToPath(import.meta.url);
-  }
-};
-
-if (isDirectRun()) {
-  const [runErr, code] = await safe(run(process.cwd()));
-  if (runErr) {
-    safeSync(() => console.error(`[ai:lessons] fatal: ${runErr.stack ?? runErr.message ?? runErr}`));
-    process.exit(1);
-  }
-  if (code !== 0) process.exit(code);
-}

@@ -1,19 +1,39 @@
-//? Regenerates docs/AI_DECISIONS_INDEX.md from docs/decisions/NNNN-slug.md
-//? plus `//? @adr NNNN` reverse tags in source files. Pure-Node ESM.
+// packages/mcp/ai/generateDecisionsIndex.mjs
+//
+// Regenerates docs/AI_DECISIONS_INDEX.md — the AI's queryable map of the
+// project's DURABLE decisions ("why is it this way / why not Y"). This is the
+// shareable, git-committed replacement for the per-developer ~/.claude memory
+// palace: rationale + rejected alternatives travel with the repo, so every
+// teammate and every fresh AI session inherits them.
+//
+// It is the fourth member of the deterministic index family, alongside
+// AI_QUICK_INDEX.md (framework surfaces), AI_CAPABILITIES.md (installed
+// packages + flat exports) and AI_PROJECT_INDEX.md (routes/pages/helpers).
+// Distinct from branch-logs/ (per-prompt WHAT happened) and project rules in
+// the root AGENTS.md — see docs/DECISION_MEMORY_PROTOCOL.md.
+//
+// Source of truth: docs/decisions/NNNN-slug.md (one ADR per file, frontmatter +
+// narrative). The template seed (0000-template.md) is skipped.
+//
+// Pure-Node ESM. No framework imports — runs without any TS build step.
+// Deterministic (no timestamps) so a no-op run leaves the output
+// byte-identical. Inline safe helper mirrors the pattern from
+// generateProjectIndex.mjs / generateAiCapabilities.mjs.
 
-import { promises as fs, existsSync, realpathSync } from "node:fs";
+import { promises as fs, existsSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 const safe = async (promise) => {
   try { return [null, await promise]; } catch (error) { return [error, null]; }
 };
 
-const safeSync = (fn) => {
-  try { return [null, fn()]; } catch (error) { return [error, null]; }
-};
-
 const toPosix = (p) => p.replaceAll("\\", "/");
+
+// ---------------------------------------------------------------------------
+// Frontmatter parsing — a deliberately tiny YAML subset (key: value, and
+// inline `[a, b]` arrays). Tolerant: a malformed block yields empty fields so
+// a single weird file never crashes the index.
+// ---------------------------------------------------------------------------
 
 const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---/;
 
@@ -40,6 +60,8 @@ const parseFrontmatter = (src) => {
   return out;
 };
 
+// Pull the first paragraph under a `## <Heading>` section, joined to a single
+// line (consecutive non-empty lines up to the first blank line / next heading).
 const extractSection = (src, heading) => {
   const re = new RegExp(`^##\\s+${heading}\\s*$([\\s\\S]*?)(?=^##\\s|$(?![\\r\\n]))`, "mi");
   const m = src.match(re);
@@ -55,6 +77,10 @@ const extractSection = (src, heading) => {
   return paragraph.length > 0 ? paragraph.join(" ") : null;
 };
 
+// ---------------------------------------------------------------------------
+// Scan
+// ---------------------------------------------------------------------------
+
 const DECISION_FILE_RE = /^(\d{4})-([A-Za-z0-9][A-Za-z0-9-]*)\.md$/;
 
 const scanDecisions = async (repoRoot) => {
@@ -67,7 +93,7 @@ const scanDecisions = async (repoRoot) => {
     const fm = entry.name.match(DECISION_FILE_RE);
     if (!fm) continue;
     const number = fm[1];
-    if (number === "0000") continue;
+    if (number === "0000") continue; // template seed
     const abs = path.join(decisionsDir, entry.name);
     const [err, src] = await safe(fs.readFile(abs, "utf8"));
     if (err || src === null) continue;
@@ -90,12 +116,24 @@ const scanDecisions = async (repoRoot) => {
   return rows.sort((a, b) => a.number.localeCompare(b.number));
 };
 
+// ---------------------------------------------------------------------------
+// Reverse links: code → ADR (DD-adr-reverse)
+//
+// Closes the open loop in the decision memory. The ADR records "why / why-not-Y",
+// but from a line of code there was no way back to the decision that governs it,
+// so an AI (or human) "cleaning up" a deliberate fail-open default or parity
+// construct would silently undo a conscious choice. A file opts in with a tag:
+//   //? @adr 0007            (one or more, anywhere in the first ~40 lines)
+// We scan the source tree for those tags and build an "ADR → governed files"
+// reverse map. The MCP tool `decision_for_file(path)` reads this section.
+// ---------------------------------------------------------------------------
+
 const ADR_TAG_RE = /@adr\s+(\d{1,4})/g;
 const SOURCE_ROOTS = ["src", "packages", "server", "shared", "scripts"];
 const SOURCE_EXT_RE = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
 
 const scanAdrRefs = async (repoRoot) => {
-  const refs = new Map();
+  const refs = new Map(); // padded number -> Set(relPath)
   const walk = async (dir) => {
     const [, entries] = await safe(fs.readdir(dir, { withFileTypes: true }));
     if (!entries) return;
@@ -117,12 +155,17 @@ const scanAdrRefs = async (repoRoot) => {
     }
   };
   for (const root of SOURCE_ROOTS) await walk(path.join(repoRoot, root));
+  // Materialise to sorted arrays for deterministic output.
   const out = new Map();
   for (const [num, set] of [...refs.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
     out.set(num, [...set].sort());
   }
   return out;
 };
+
+// ---------------------------------------------------------------------------
+// Render
+// ---------------------------------------------------------------------------
 
 const escapeCell = (value) => String(value ?? "").replaceAll("|", "\\|").replaceAll(/\r?\n/g, " ").trim();
 
@@ -133,15 +176,9 @@ const STATUS_BADGE = {
   deprecated: "🔴 deprecated",
 };
 
-const renderTable = (header, rows) => {
-  if (rows.length === 0) return "_(none)_";
-  const out = [];
-  out.push(`| ${header.join(" | ")} |`);
-  out.push(`| ${header.map(() => "---").join(" | ")} |`);
-  for (const row of rows) out.push(`| ${row.map(escapeCell).join(" | ")} |`);
-  return out.join("\n");
-};
-
+//? The protocol lives at `docs/DECISION_MEMORY_PROTOCOL.md` in the framework
+//? repo and at `docs/luckystack/DECISION_MEMORY_PROTOCOL.md` in a scaffolded
+//? project. Probing keeps the rendered link valid in both without a second copy.
 const protocolPath = (repoRoot) => (
   existsSync(path.join(repoRoot, "docs", "DECISION_MEMORY_PROTOCOL.md"))
     ? "docs/DECISION_MEMORY_PROTOCOL.md"
@@ -207,6 +244,8 @@ const buildDocument = (repoRoot, rows, refs) => {
     parts.push("");
   }
 
+  // Reverse map section — flat, grep-friendly (one row per governed file) so the
+  // MCP `decision_for_file` tool can answer "which ADR governs this file?".
   parts.push("## Code governed by decisions");
   parts.push("");
   parts.push("> Reverse links from a `//? @adr NNNN` tag in source back to the ADR that explains it.");
@@ -228,6 +267,19 @@ const buildDocument = (repoRoot, rows, refs) => {
   return parts.join("\n");
 };
 
+const renderTable = (header, rows) => {
+  if (rows.length === 0) return "_(none)_";
+  const out = [];
+  out.push(`| ${header.join(" | ")} |`);
+  out.push(`| ${header.map(() => "---").join(" | ")} |`);
+  for (const row of rows) out.push(`| ${row.map(escapeCell).join(" | ")} |`);
+  return out.join("\n");
+};
+
+// ---------------------------------------------------------------------------
+// Entrypoint
+// ---------------------------------------------------------------------------
+
 export const run = async (repoRoot = process.cwd()) => {
   const outputFile = path.join(repoRoot, "docs", "AI_DECISIONS_INDEX.md");
   const rows = await scanDecisions(repoRoot);
@@ -247,22 +299,3 @@ export const run = async (repoRoot = process.cwd()) => {
   console.log(`[ai:decisions] generated ${toPosix(path.relative(repoRoot, outputFile))} (${rows.length} decision${rows.length === 1 ? "" : "s"})`);
   return 0;
 };
-
-const isDirectRun = () => {
-  const entry = process.argv[1];
-  if (!entry) return false;
-  try {
-    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return path.resolve(entry) === fileURLToPath(import.meta.url);
-  }
-};
-
-if (isDirectRun()) {
-  const [runErr, code] = await safe(run(process.cwd()));
-  if (runErr) {
-    safeSync(() => console.error(`[ai:decisions] fatal: ${runErr.stack ?? runErr.message ?? runErr}`));
-    process.exit(1);
-  }
-  if (code !== 0) process.exit(code);
-}
