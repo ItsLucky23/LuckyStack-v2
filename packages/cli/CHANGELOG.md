@@ -5,6 +5,13 @@ All notable changes to `@luckystack/cli` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Both scopes of `luckystack update` treat `scripts/bundleServer.mjs` as app-owned after delivery alongside CI, Docker, and `scripts/testAll.ts`—never added, overwritten, merged, sidecarred, or `.removed`-marked. Existing apps with a customized `scripts/bundleServer.mjs` keep working unchanged.
+- `luckystack add/remove secret-manager` and `switchOrm` continue to handle `scripts/prismaWithSecrets.ts` when present in existing projects scaffolded before `luckystack-devkit prisma` replaced it.
+
 ## [0.21.0] - 2026-12-28
 
 ### Added

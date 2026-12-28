@@ -2605,27 +2605,25 @@ const wireSecretManager = (targetDir: string): void => {
   }`,
     ],
   ]);
-  //? Same enable-later block in scripts/prismaWithSecrets.ts — so `prisma:*`
-  //? resolves DATABASE_URL pointers before running prisma — and in a mikro-orm
-  //? scaffold's scripts/mikroOrmSchema.ts (written by applyOrmChoice, which runs
-  //? first). Byte-identical to the server/server.ts block above (CLI
-  //? `removeSecretManager` re-comments all of them). A missing file is a no-op.
-  for (const script of ['scripts/prismaWithSecrets.ts', 'scripts/mikroOrmSchema.ts']) {
-    editScaffoldFile(targetDir, script, [
-      [
-        `  // const projectConfig = (await import('../config')).default;
+  //? Same enable-later block in a mikro-orm scaffold's scripts/mikroOrmSchema.ts
+  //? (written by applyOrmChoice, which runs first). Prisma commands run through
+  //? `luckystack-devkit prisma`, which resolves secrets at runtime when
+  //? `config.ts` sets `secretManager.url`. Byte-identical to the server/server.ts
+  //? block above (CLI `removeSecretManager` re-comments both). Missing = no-op.
+  editScaffoldFile(targetDir, 'scripts/mikroOrmSchema.ts', [
+    [
+      `  // const projectConfig = (await import('../config')).default;
   // if (projectConfig.secretManager?.url) {
   //   const sm = await import('@luckystack/secret-manager');
   //   await sm.initSecretManager({ ...projectConfig.secretManager, source: 'remote' });
   // }`,
-        `  const projectConfig = (await import('../config')).default;
+      `  const projectConfig = (await import('../config')).default;
   if (projectConfig.secretManager?.url) {
     const sm = await import('@luckystack/secret-manager');
     await sm.initSecretManager({ ...projectConfig.secretManager, source: 'remote' });
   }`,
-      ],
-    ]);
-  }
+    ],
+  ]);
 };
 
 //? Activate @luckystack/presence when opted IN (presence is KEPT, not pruned).
@@ -2858,7 +2856,6 @@ const mutateScaffoldPackageJson = (
 //? scripts and swaps the Prisma User type for a local placeholder.
 const stripPrismaSurface = (targetDir: string): void => {
   removeScaffoldPath(targetDir, 'prisma');
-  removeScaffoldPath(targetDir, 'scripts/prismaWithSecrets.ts');
   editScaffoldFile(targetDir, 'config.ts', [
     [PRISMA_USER_TYPE_IMPORT, ORM_NONE_CONFIG_USER_TYPE],
   ]);

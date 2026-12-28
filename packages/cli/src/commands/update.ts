@@ -163,6 +163,7 @@ const APP_OWNED_AFTER_DELIVERY_EXACT = [
   'compose.yml',
   '.dockerignore',
   '.env.docker_template',
+  'scripts/bundleServer.mjs',
   'scripts/testAll.ts',
 ] as const;
 const APP_OWNED_AFTER_DELIVERY_PREFIXES = ['.github/', 'docker/'] as const;

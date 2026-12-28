@@ -17,7 +17,7 @@ describe('Drizzle SQLite scaffold runtime parity', () => {
   });
 
   it('keeps bun:sqlite external in the production server bundle', () => {
-    const bundler = fs.readFileSync(path.resolve(import.meta.dirname, '../template/scripts/bundleServer.mjs'), 'utf8');
+    const bundler = fs.readFileSync(path.resolve(import.meta.dirname, '../../devkit/src/bundle.ts'), 'utf8');
     expect(bundler).toContain("'bun:sqlite'");
   });
 
