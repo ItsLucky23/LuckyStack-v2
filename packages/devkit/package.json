@@ -39,6 +39,7 @@
     }
   },
   "bin": {
+    "luckystack-devkit": "dist/cli/devkit.js",
     "luckystack-validate-deploy": "dist/cli/validateDeploy.js",
     "luckystack-dev": "dist/supervisor.js"
   },

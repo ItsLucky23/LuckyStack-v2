@@ -10,10 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `luckystack-dev --runtime=<node|bun>` sets the runtime of the dev server, regardless of the tool that launches it. Without the flag nothing changes. If the chosen runtime is not installed, the supervisor stops with an error (ADR 0095, issue #24).
+- `luckystack-devkit` CLI with lazy subcommand loading, `scaffold-page <path>` (reusing the dev template injector pipeline, consumer `.luckystack/templates/` overrides and TypeScript `templateRules.ts` via automatic `tsx` re-exec under Node), and `scaffold-test <page>/<name>/<version>` (including root-level routes like `logout/v1`).
 
 ### Changed
 
 - The supervisor's start log also names why it uses that runtime.
+
+### Fixed
+
+- Dev route discovery, loader, and naming validation skip test directories (`__tests__`, `__mocks__`) above route markers as well as below them, matching production route generation.
 
 ## [0.20.0] - 2026-12-22
 
