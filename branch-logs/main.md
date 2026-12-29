@@ -1677,3 +1677,11 @@ PR #9 kreeg om een verwante reden nooit CI: `pull_request` draait tegen `refs/pu
 **Open.** Onder Bun 1.4.5 op Linux mislukt het genereren van routetypes in de dev-server (`stdout._handle.fd` in `typescript-7-api`). Zat al in 0.21.0; `--runtime=node` omzeilt het.
 
 **Files:** `branch-logs/{main,INDEX}.md`. Tags `v0.22.0`, `v0.23.0`.
+
+## 2026-12-29 11:00 — v0.23.1 gepubliceerd
+
+**User prompt (summary):** de Bun-fout bij het genereren van routetypes oplossen en uitbrengen (werk op `fix/bun-route-types`, zie die log).
+
+**Release.** PR #29 (`bbd4b294`) gemerged op GitHub `main`, daarna `ci` groen, tag `v0.23.1` en `publish.yml` run 52494059244 groen. Registry 17/17, `latest` = 0.23.1.
+
+**Files:** `branch-logs/{main,INDEX}.md`. Tag `v0.23.1`.
