@@ -72,3 +72,11 @@ it); the scaffold changelog lists the steps.
 ## Update — December 2026
 
 The project typecheck (`npm run typecheck`) now runs `bun check` with Bun 1.4.5, because it uses far less CPU. TypeScript 7 still emits the package declarations in `scripts/buildPackages.mjs`.
+
+Devkit now pins the stable TypeScript 7.1.2 instead of a 7.1 dev build. The pin
+stays exact: under Bun on Linux and macOS, devkit talks to the compiler process
+through its own transport (`packages/devkit/src/typeMap/bunTransport.ts`),
+because TypeScript's connection reads a private Node field that Bun lacks. The
+message format of that connection carries no version, so a pin bump must pass
+`bunTransport.test.ts`, which runs it in a real Bun process. Generating in a
+separate Node process was rejected: a project that runs on Bun may have no Node.

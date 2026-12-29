@@ -5,6 +5,16 @@ All notable changes to `@luckystack/devkit` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Route types are generated again when the dev server or `luckystack-devkit generate-artifacts` runs on Bun on Linux or macOS. Before, every run failed with `undefined is not an object (evaluating 'stdout._handle.fd')` and the generated types were missing or stale. The generated output is the same as on Node.
+
+### Changed
+
+- Devkit pins the stable TypeScript 7.1.2 instead of a 7.1 dev build. The generated output does not change.
+
 ## [0.22.0] - 2026-12-29
 
 ### Added
