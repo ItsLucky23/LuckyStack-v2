@@ -151,7 +151,7 @@ const convertTypeNode = (node: TypeNode): string => {
     if (
       indexSignatures.length === 1
       && propertySignatures.length === 0
-      && indexSignatures[0]?.type.kind === SyntaxKind.NeverKeyword
+      && indexSignatures[0]?.type?.kind === SyntaxKind.NeverKeyword
     ) {
       return 'z.object({}).strict()';
     }
@@ -169,7 +169,6 @@ const convertTypeNode = (node: TypeNode): string => {
     //? Regular object with property signatures.
     const entries = propertySignatures.map((prop) => {
       if (!isIdentifier(prop.name)) return null;
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- TS 7.1 declares PropertySignature.type required, but it is undefined for `{ a; }`
       if (!prop.type) return null;
 
       const name = prop.name.text;

@@ -4,6 +4,7 @@
 
 | Branch | Ticket(s) | Last updated | Status | Entries |
 |---|---|---|---|---|
+| fix/bun-route-types | (none) | 2026-12-29 10:30 | active — routetypes genereren werkt onder Bun via een eigen verbinding met de compiler; devkit op de stabiele TypeScript 7.1.2 | 1 |
 | feat/ai-tools-in-mcp | (none) | 2026-12-29 00:33 | merged 2026-12-29 — PR #28, release v0.23.0. AI-bestanden komen uit `luckystack-ai` in `@luckystack/mcp`; geen `postinstall`, hook of repo-eigen controles meer in nieuwe apps (ADR 0096) | 1 |
 | feat/build-tools-in-devkit | (none) | 2026-12-29 00:24 | merged 2026-12-29 — PR #27, release v0.22.0. Genereren, bundelen, Prisma-start en parallel draaien komen uit `luckystack-devkit`; `scripts/bundleServer.mjs` is een kort bestand van de app (ADR 0096) | 1 |
 | feat/scaffold-tools-in-devkit | (none) | 2026-12-28 23:55 | merged 2026-12-29 — PR #26, release v0.21.0. `luckystack-devkit scaffold-page/scaffold-test`, routegenerator-fixes, update laat CI/Docker met rust (ADR 0096) | 1 |

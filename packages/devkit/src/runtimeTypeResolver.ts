@@ -145,7 +145,6 @@ const parseObjectFields = (typeText: string): { fields: ObjectField[]; indexSign
   const indexSignatures: ObjectIndexSignature[] = [];
 
   for (const member of typeNode.members) {
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- TS 7.1 declares PropertySignature.type required, but it is undefined for `{ a; }`
     if (isPropertySignatureDeclaration(member) && member.type) {
       let key: string | null = null;
       if (isIdentifier(member.name)) {
@@ -165,7 +164,7 @@ const parseObjectFields = (typeText: string): { fields: ObjectField[]; indexSign
 
     if (isIndexSignatureDeclaration(member)) {
       const param = member.parameters[0];
-      if (!param || !isIdentifier(param.name) || !param.type) continue;
+      if (!param || !isIdentifier(param.name) || !param.type || !member.type) continue;
       indexSignatures.push({
         keyName: param.name.text,
         keyType: param.type.getText().trim(),

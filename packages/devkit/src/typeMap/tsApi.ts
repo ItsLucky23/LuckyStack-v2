@@ -3,6 +3,7 @@ import path from 'node:path';
 import { API, type Project, type Snapshot, type TranspileOutput } from 'typescript-7-api/sync';
 import type { ScriptKind, SourceFile } from 'typescript-7-api/ast';
 import { ROOT_DIR } from '@luckystack/core';
+import { createBunTransport, needsBunTransport } from './bunTransport';
 import { memoizeChecker } from './checkerMemo';
 
 //? The TypeScript 7 API runs the compiler as a separate Go process and talks to
@@ -27,7 +28,7 @@ export const clearWithProgram = (cache: { clear: () => void }): void => {
 };
 
 const getTsApi = (): API => {
-  api ??= new API({ cwd: ROOT_DIR });
+  api ??= new API(needsBunTransport() ? { transport: createBunTransport(ROOT_DIR) } : { cwd: ROOT_DIR });
   return api;
 };
 

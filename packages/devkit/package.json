@@ -1,6 +1,6 @@
 {
   "name": "@luckystack/devkit",
-  "version": "0.23.0",
+  "version": "0.23.1",
   "private": false,
   "publishConfig": {
     "access": "public",
@@ -65,11 +65,11 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@luckystack/core": "^0.23.0",
+    "@luckystack/core": "^0.23.1",
     "chokidar": "^5.0.0",
     "dotenv": "^17.0.0",
     "esbuild": "^0.27.0 || ^0.28.0",
-    "typescript-7-api": "npm:typescript@7.1.0-dev.20261013.1"
+    "typescript-7-api": "npm:typescript@7.1.2"
   },
   "peerDependencies": {
     "@prisma/client": "^6.19.0",

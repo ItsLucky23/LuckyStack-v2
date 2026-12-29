@@ -133,7 +133,6 @@ const getInterfacePropertyType = (
       isPropertySignatureDeclaration(member)
       && isIdentifier(member.name)
       && member.name.text === propertyName
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- TS 7.1 declares PropertySignature.type required, but it is undefined for `{ a; }`
       && member.type
     ) {
       return checker.getTypeFromTypeNode(member.type);
@@ -381,7 +380,6 @@ const extractDeclaredStreamTypeFromApiParams = (
           isPropertySignatureDeclaration(member)
           && isIdentifier(member.name)
           && member.name.text === 'stream'
-          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- TS 7.1 declares PropertySignature.type required, but it is undefined for `{ a; }`
           && member.type
           && isTypeReferenceNode(member.type)
           && isIdentifier(member.type.typeName)
