@@ -1665,3 +1665,15 @@ PR #9 kreeg om een verwante reden nooit CI: `pull_request` draait tegen `refs/pu
 **Open.** 0.22.0 (genereren, bundelen en Prisma-start naar packages) en 0.23.0 (AI-scripts naar `@luckystack/mcp`).
 
 **Files:** `branch-logs/{main,INDEX}.md`. Tag `v0.21.0`.
+
+## 2026-12-29 00:57 — v0.22.0 en v0.23.0 gepubliceerd
+
+**User prompt (summary):** de gekopieerde scripts helemaal naar packages verplaatsen en uitbrengen, deel 2 en 3 (werk op `feat/build-tools-in-devkit` en `feat/ai-tools-in-mcp`, zie die logs).
+
+**Release.** PR #27 (genereren, bundelen en Prisma-start naar devkit, `550e2551`) en PR #28 (AI-tools naar `@luckystack/mcp`, `95b63f1d`) gemerged op GitHub `main`. Per release `ci` 4/4 groen, daarna tag `v0.22.0` en `v0.23.0` en `publish.yml` groen. Registry 17/17 per versie, `latest` = 0.23.0.
+
+**Bevindingen.** De Docker-build van een app van 0.21.0 faalt: `postinstall` zoekt `scripts/aiRefresh.mjs` voordat de map is gekopieerd. Opgelost voor nieuwe apps in 0.23.0; bestaande apps halen de regel zelf weg (`docs/UPGRADING.md`).
+
+**Open.** Onder Bun 1.4.5 op Linux mislukt het genereren van routetypes in de dev-server (`stdout._handle.fd` in `typescript-7-api`). Zat al in 0.21.0; `--runtime=node` omzeilt het.
+
+**Files:** `branch-logs/{main,INDEX}.md`. Tags `v0.22.0`, `v0.23.0`.
